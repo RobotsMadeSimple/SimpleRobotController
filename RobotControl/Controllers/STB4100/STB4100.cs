@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
 using System.Threading;
 namespace Controller.RobotControl.Controllers.STB4100;
@@ -145,8 +146,43 @@ public class STB4100 : IMotionDriver
         if (m4Deg.HasValue) Motor4.OverwriteTarget(m4Deg.Value);
     }
 
+    // Windows' default timer tick is 15.6 ms: without this, ControlLoop's Sleep(1) makes the
+    // "5 ms" gate fire every ~16 ms, so each Jog packet carries ~3x the steps at uneven spacing.
+    // STB_TIMER=0 leaves the default (A/B testing). STB_TRACE=1 logs packet timing every 2 s.
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint uMilliseconds);
+    private static readonly bool Trace = Environment.GetEnvironmentVariable("STB_TRACE") == "1";
+    private readonly Stopwatch _traceClock = Stopwatch.StartNew();
+    private long _traceLast, _traceWindow, _tracePackets, _traceMaxGap, _traceSumGap, _traceZero;
+    private readonly int[] _traceMaxSteps = new int[4];
+
+    private void TraceJog(int[] steps)
+    {
+        long now = _traceClock.ElapsedTicks;
+        if (_traceLast != 0)
+        {
+            long gap = now - _traceLast;
+            _traceSumGap += gap;
+            if (gap > _traceMaxGap) _traceMaxGap = gap;
+        }
+        _traceLast = now;
+        _tracePackets++;
+        if (steps.All(x => x == 0)) _traceZero++;
+        for (int i = 0; i < 4; i++) _traceMaxSteps[i] = Math.Max(_traceMaxSteps[i], Math.Abs(steps[i]));
+        if (now - _traceWindow < 2 * Stopwatch.Frequency) return;
+        double ms(long t) => t * 1000.0 / Stopwatch.Frequency;
+        if (_tracePackets > 1)
+            Console.WriteLine($"[STB trace] {_tracePackets} jog packets, gap avg {ms(_traceSumGap) / (_tracePackets - 1):F1} ms max {ms(_traceMaxGap):F1} ms, empty {_traceZero}, max steps/packet {string.Join(",", _traceMaxSteps)}");
+        _traceWindow = now; _tracePackets = 0; _traceMaxGap = 0; _traceSumGap = 0; _traceZero = 0; _traceLast = 0;
+        Array.Clear(_traceMaxSteps);
+    }
+
     public void Start()
     {
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("STB_TIMER") != "0")
+        {
+            try { timeBeginPeriod(1); } catch { /* no winmm */ }
+        }
+        Console.WriteLine($"[STB4100] Timer resolution raise: {(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("STB_TIMER") != "0" ? "on" : "off")}{(Trace ? ", trace on" : "")}");
         Connect();
 
         new Thread(StatusLoop) { IsBackground = true }.Start();
@@ -356,6 +392,7 @@ public class STB4100 : IMotionDriver
                 steps[pin] = step;
             }
 
+            if (Trace && command == "Jog") TraceJog(steps);
             send = Stb4100Packets.BuildMoveCommandPacket((byte)_commands[command], commandCount, steps);
         }
         else if (command == "ClearSteps")
