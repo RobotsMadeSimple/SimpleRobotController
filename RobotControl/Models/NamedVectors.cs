@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Controller.RobotControl;
@@ -18,6 +19,9 @@ public interface INamedVector
     /// (see NamedVectorRepository.EnsureIdentity).
     /// </summary>
     string? Id { get; set; }
+    /// <summary>Optional free-text note describing the item's purpose. Preserved across
+    /// re-teach (see NamedVectorRepository.SaveItem) so it isn't lost when the pose changes.</summary>
+    string Description { get; set; }
     long LastUpdatedUnixMs { get; set; }
 }
 
@@ -36,6 +40,16 @@ public class Point : Vector6, INamedVector
     [JsonPropertyName("id")]
     public string? Id { get; set; }
 
+    /// <summary>Optional free-text note describing what the point is for. Edited any time;
+    /// never required when teaching. Mirrors <see cref="Tool.Description"/> / <see cref="Local.Description"/>.</summary>
+    public string Description { get; set; } = "";
+
+    /// <summary>Program points only: true until the point has been taught a position (added in the
+    /// builder with a name but not yet jogged to). Stored so the untaught state survives save/reload.
+    /// Global library points are always taught and leave this false.</summary>
+    [JsonPropertyName("untaught")]
+    public bool Untaught { get; set; }
+
     // Unix ms when this point was last created or modified
     public long LastUpdatedUnixMs { get; set; }
 }
@@ -53,6 +67,25 @@ public class Tool : Vector6, INamedVector
 
     public string Description { get; set; } = "";
     public long LastUpdatedUnixMs { get; set; }
+
+    /// <summary>
+    /// Optional 3D model that rides the flange when this tool is active: a schemaless passthrough
+    /// of { meshes[], transform (mount offset on the flange), moving[] } — the same shape the cell
+    /// viewer consumes (see docs/cell-package.md). Stored on the Tool (not a cell package) so the
+    /// model travels with the tool itself. Null = no model (nothing drawn). Preserved across a
+    /// TCP re-teach (see ToolRepository.CarryForwardMetadata).
+    /// </summary>
+    [JsonPropertyName("model")]
+    public JsonNode? Model { get; set; }
+
+    /// <summary>
+    /// Optional thumbnail image for this tool, as a data URL (e.g. "data:image/png;base64,…").
+    /// Shown on the Tools list and editor. Auto-captured as a standard iso view of the tool's 3D
+    /// model on the robot, or replaced by the user with their own image / a saved preview view.
+    /// Null = none (the UI falls back to a generic icon). Preserved across a TCP re-teach.
+    /// </summary>
+    [JsonPropertyName("thumbnail")]
+    public string? Thumbnail { get; set; }
 }
 
 public class ToolHistoryEntry
@@ -74,6 +107,10 @@ public class EditToolParams
     [JsonPropertyName("rx")]          public double? RX          { get; set; }
     [JsonPropertyName("ry")]          public double? RY          { get; set; }
     [JsonPropertyName("rz")]          public double? RZ          { get; set; }
+    /// <summary>The tool's 3D model (see <see cref="Tool.Model"/>). Null = leave unchanged.</summary>
+    [JsonPropertyName("model")]       public JsonNode? Model     { get; set; }
+    /// <summary>The tool's thumbnail data URL (see <see cref="Tool.Thumbnail"/>). Null = leave unchanged.</summary>
+    [JsonPropertyName("thumbnail")]   public string?   Thumbnail  { get; set; }
 }
 
 public class ToolNameParams
@@ -128,6 +165,10 @@ public class TeachPointParams
 {
     [JsonPropertyName("name")]
     public string Name { get; set; } = default!;
+
+    /// <summary>Optional description to set when teaching a brand-new point in one step.</summary>
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
 }
 
 public class EditPointParams
@@ -137,6 +178,9 @@ public class EditPointParams
 
     [JsonPropertyName("newName")]
     public string? NewName { get; set; }
+
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
 
     [JsonPropertyName("x")]
     public double? X { get; set; }

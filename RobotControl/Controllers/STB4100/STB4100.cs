@@ -7,8 +7,10 @@ using System.Net.NetworkInformation;
 using System.Threading;
 namespace Controller.RobotControl.Controllers.STB4100;
 
-public class STB4100
+public class STB4100 : IMotionDriver
 {
+    public string Kind => MotionDrivers.Stb4100;
+
     private readonly int VendorId = 42784;
     private readonly int ProductId = 63491;
 

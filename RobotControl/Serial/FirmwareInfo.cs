@@ -20,6 +20,8 @@ namespace Controller.RobotControl.Serial
         public const string CapNeopixel = "neopixel";
         public const string CapLoadCell = "loadcell";
         public const string CapStepper  = "stepper";
+        public const string CapPos      = "pos";       // aux stepper: signed step counters, POS?/PS/Z + POS lines
+        public const string CapLatch    = "latch";     // aux stepper: CFG type L latch inputs + LAT lines
 
         /// <summary>First firmware version that answers the extended handshake.</summary>
         public const string FirstReportingVersion = "1.1.0";
@@ -36,9 +38,14 @@ namespace Controller.RobotControl.Serial
         /// <summary>True when the board reported its capability set (fw 1.1.0+); false for legacy boards.</summary>
         public bool IsKnown => Capabilities != null;
 
-        public FirmwareInfo(string version, IEnumerable<string>? capabilities)
+        /// <summary>Board variant the firmware was built for (<c>board=</c> field, e.g. "uno" / "anet"),
+        /// or null when the firmware does not say.</summary>
+        public string? Board { get; }
+
+        public FirmwareInfo(string version, IEnumerable<string>? capabilities, string? board = null)
         {
             Version = version ?? "";
+            Board = string.IsNullOrWhiteSpace(board) ? null : board.Trim().ToLowerInvariant();
             Capabilities = capabilities == null
                 ? null
                 : new HashSet<string>(capabilities.Select(c => c.Trim().ToLowerInvariant()).Where(c => c.Length > 0),
@@ -86,6 +93,7 @@ namespace Controller.RobotControl.Serial
 
             string version = "";
             List<string>? caps = null;
+            string? board = null;
             for (int i = 1; i < parts.Length; i++)
             {
                 var field = parts[i].Trim();
@@ -98,10 +106,12 @@ namespace Controller.RobotControl.Serial
                     version = value;
                 else if (key.Equals("caps", StringComparison.OrdinalIgnoreCase))
                     caps = value.Split(',').Select(c => c.Trim()).Where(c => c.Length > 0).ToList();
+                else if (key.Equals("board", StringComparison.OrdinalIgnoreCase))
+                    board = value;
                 // anything else: a field a newer firmware added — tolerated
             }
 
-            info = new FirmwareInfo(version, caps);
+            info = new FirmwareInfo(version, caps, board);
             return true;
         }
 

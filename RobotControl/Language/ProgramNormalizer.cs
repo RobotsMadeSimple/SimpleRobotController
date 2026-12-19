@@ -306,6 +306,11 @@ internal static class ProgramNormalizer
                     v.Items[i] = n;
                 }
         }
+        // `elementType` describes a list's elements; on a scalar it is meaningless. Clear a leftover
+        // scalar type (e.g. the old generators' "Number") so the declaration prints cleanly as
+        // `param in x = 0` / `var x = 0` — not `@with {"elementType":"Number"}` — and round-trips
+        // exactly, since the parser never sets a scalar elementType. (Order 3632b752.)
+        else v.ElementType = null;
 
         if (v.IsComputed != true && v.IsString != true && v.Items == null &&
             v.ValueExpression is { } ve && SrsText.TryLiteral(ve.Trim(), false, out var lit) && ve.Trim() == ve)

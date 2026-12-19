@@ -25,6 +25,7 @@ internal sealed class ConfigCommands
         return new
         {
             robotType                 = c.RobotType,
+            motionDriver              = c.MotionDriver,
             homingSpeed               = c.HomingSpeed,
             homingSlowSpeed           = c.HomingSlowSpeed,
             homingBackoffMm           = c.HomingBackoffMm,
@@ -57,7 +58,10 @@ internal sealed class ConfigCommands
             astroJoint1GearRatio      = c.AstroJoint1GearRatio,
             astroJoint4GearRatio      = c.AstroJoint4GearRatio,
             astroCoreXyPulleyPcdMm    = c.AstroCoreXyPulleyPcdMm,
-            cncStepsPerRevX           = c.CncStepsPerRevX,
+            astroVerticalTravelMm     = c.AstroVerticalTravelMm,
+            astroRadialTravelMm       = c.AstroRadialTravelMm,
+            activeCellId              = c.ActiveCellId,
+            cncStepsPerRevX          = c.CncStepsPerRevX,
             cncStepsPerRevY           = c.CncStepsPerRevY,
             cncStepsPerRevZ           = c.CncStepsPerRevZ,
             cncStepsPerRevRZ          = c.CncStepsPerRevRZ,
@@ -81,6 +85,9 @@ internal sealed class ConfigCommands
             joint3Max                 = c.Joint3Max,
             joint4Min                 = c.Joint4Min,
             joint4Max                 = c.Joint4Max,
+            motionProfile             = c.MotionProfile,
+            scurveSmoothness          = c.ScurveSmoothness,
+            scurveJerk                = c.ScurveJerk,
         };
     }
 
@@ -96,6 +103,30 @@ internal sealed class ConfigCommands
         {
             return new { ok = false, error = "Cannot change robot type while the robot is moving or homing." };
         }
+
+        // activeCellId: present = authoritative (null/"" clears); it must name a stored package.
+        // Checked before anything is applied so a bad id rejects the whole patch.
+        bool activeCellPresent = false;
+        string? activeCellId   = null;
+        if (msg.Params is { ValueKind: JsonValueKind.Object } rawActive && rawActive.TryGetProperty("activeCellId", out var acEl))
+        {
+            activeCellPresent = true;
+            activeCellId = acEl.ValueKind == JsonValueKind.String ? acEl.GetString() : null;
+            if (string.IsNullOrEmpty(activeCellId)) activeCellId = null;
+            if (activeCellId != null && _robot.Cells?.Exists(activeCellId) != true)
+                return new { ok = false, error = $"No cell package '{activeCellId}'." };
+        }
+        string? prevRobotType = c.RobotType;
+
+        // Driver board: saved now, used from the next controller start (its threads own the hardware).
+        if (p.MotionDriver != null && !Controllers.MotionDrivers.IsKnown(p.MotionDriver))
+            return new { ok = false, error = $"Unknown motionDriver '{p.MotionDriver}' (STB4100 or SerialStepper)." };
+        if (p.MotionDriver != null) c.MotionDriver = p.MotionDriver;
+
+        // Motion profile: "trapezoid" | "scurve" — anything else rejects the patch up front.
+        var profileKind = p.MotionProfile != null ? MotionProfilers.MotionProfileSettings.ParseKind(p.MotionProfile) : null;
+        if (p.MotionProfile != null && profileKind == null)
+            return new { ok = false, error = $"Unknown motionProfile '{p.MotionProfile}' (trapezoid or scurve)." };
 
         // Kinematics / motor-direction reinit runs on the motion thread (it
         // swaps the kinematics and reconfigures the STB motors it drives).
@@ -122,7 +153,15 @@ internal sealed class ConfigCommands
         if (p.JogSlowSpeed.HasValue)              c.JogSlowSpeed              = p.JogSlowSpeed.Value;
         if (p.JogNormalSpeed.HasValue)            c.JogNormalSpeed            = p.JogNormalSpeed.Value;
         if (p.JogFastSpeed.HasValue)              c.JogFastSpeed              = p.JogFastSpeed.Value;
-        if (p.RobotType != null)                  { c.RobotType               = p.RobotType;             kinematicsChanged = true; }
+        if (p.RobotType != null)
+        {
+            // A new type starts from that robot's own gearing/steps/lengths (fields later in this
+            // same patch still override them).
+            if (!string.Equals(p.RobotType, c.RobotType, StringComparison.Ordinal))
+                RobotPresets.ApplyMotorSetup(c, p.RobotType, build: true);
+            c.RobotType = p.RobotType;
+            kinematicsChanged = true;
+        }
         bool astroMotorConfigChanged = false;
         if (p.AstroStepsPerRevM1.HasValue) { c.AstroStepsPerRevM1 = p.AstroStepsPerRevM1.Value; astroMotorConfigChanged = true; }
         if (p.AstroStepsPerRevM2.HasValue) { c.AstroStepsPerRevM2 = p.AstroStepsPerRevM2.Value; astroMotorConfigChanged = true; }
@@ -174,10 +213,28 @@ internal sealed class ConfigCommands
             ApplyLimit("joint3Max", v => c.Joint3Max = v);
             ApplyLimit("joint4Min", v => c.Joint4Min = v);
             ApplyLimit("joint4Max", v => c.Joint4Max = v);
+            // Same present-is-authoritative rule: null (or ≤ 0) = derive the jerk from the smoothness.
+            ApplyLimit("scurveJerk", v => c.ScurveJerk = v is > 0 ? v : null);
+        }
+        if (profileKind is { } kind)
+            c.MotionProfile = kind == MotionProfilers.MotionProfileKind.SCurve
+                ? MotionProfilers.MotionProfileSettings.SCurveName : MotionProfilers.MotionProfileSettings.TrapezoidName;
+        if (p.ScurveSmoothness is { } smooth && double.IsFinite(smooth))
+            c.ScurveSmoothness = Math.Clamp(smooth, 1, 100);
+        // Cell viewer: build lengths + active package. These never touch kinematics; any change
+        // (and a robot-type switch, which swaps the built-in robot) bumps lastCellUpdate.
+        bool cellChanged = !string.Equals(prevRobotType, c.RobotType, StringComparison.Ordinal);
+        if (p.AstroVerticalTravelMm is { } vt && vt != c.AstroVerticalTravelMm) { c.AstroVerticalTravelMm = vt; cellChanged = true; }
+        if (p.AstroRadialTravelMm   is { } rt && rt != c.AstroRadialTravelMm)   { c.AstroRadialTravelMm   = rt; cellChanged = true; }
+        if (activeCellPresent && !string.Equals(c.ActiveCellId, activeCellId, StringComparison.Ordinal))
+        {
+            c.ActiveCellId = activeCellId;
+            cellChanged = true;
         }
         if (motorDirectionsChanged || kinematicsChanged)
             _robot.ReapplyConfigOnMotionThread(motorDirectionsChanged, kinematicsChanged);
         RobotConfigService.Save(c);
+        if (cellChanged) _robot.Cells?.Touch();
         return null;
     }
 
@@ -215,6 +272,8 @@ internal sealed class ConfigCommands
             c.CncMmPerRevY     = d.CncMmPerRevY;
             c.CncMmPerRevZ     = d.CncMmPerRevZ;
             c.CncDegPerRevRZ   = d.CncDegPerRevRZ;
+            // The ASTRO family's defaults depend on which robot it is (ASTRO vs ASTRO Mini).
+            RobotPresets.ApplyMotorSetup(c, c.RobotType, build: false);
 
             _robot.ReapplyConfigOnMotionThread(false, true);
             RobotConfigService.Save(c);
@@ -227,11 +286,20 @@ internal sealed class ConfigCommands
 
         // Preserve robot type + device/topology toggles; reset everything else to defaults.
         d.RobotType       = c.RobotType;
-        d.EnableMdns      = c.EnableMdns;
+        d.MotionDriver    = c.MotionDriver;   // hardware wiring, not tuning
+        d.EnableMdns     = c.EnableMdns;
         d.EnableIoDevices = c.EnableIoDevices;
         d.EnableRelayCard = c.EnableRelayCard;
         d.EnableAuxAxis   = c.EnableAuxAxis;
         d.EnableCameras   = c.EnableCameras;
+        // The robot's physical build lengths and its active cell package are not tuning.
+        d.AstroVerticalTravelMm = c.AstroVerticalTravelMm;
+        d.AstroRadialTravelMm   = c.AstroRadialTravelMm;
+        d.ActiveCellId          = c.ActiveCellId;
+        // The e-stop input is safety wiring, not tuning — a settings reset never turns it off.
+        d.Estop                 = c.Estop;
+        // Motor setup defaults follow the robot (an ASTRO Mini is not reset to ASTRO gearing).
+        RobotPresets.ApplyMotorSetup(d, d.RobotType, build: false);
 
         _robot.ResetConfigOnMotionThread(d);
         RobotConfigService.Save(d);
