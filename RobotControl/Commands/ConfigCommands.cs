@@ -288,6 +288,7 @@ internal sealed class ConfigCommands
         d.RobotType       = c.RobotType;
         d.MotionDriver    = c.MotionDriver;   // hardware wiring, not tuning
         d.EnableMdns     = c.EnableMdns;
+        d.Port            = c.Port;           // network setup, not tuning
         d.EnableIoDevices = c.EnableIoDevices;
         d.EnableRelayCard = c.EnableRelayCard;
         d.EnableAuxAxis   = c.EnableAuxAxis;
