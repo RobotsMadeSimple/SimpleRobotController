@@ -42,22 +42,16 @@ plugin.Step("newGame", (ctx, p) =>
     return Task.FromResult(result);
 });
 
-// Load an externally-observed board (e.g. from the vision pipeline) as the truth,
-// replacing the tracked game. Lists are 32-element boolean (or 0/1) arrays — or, given
-// whiteCells/blackCells, a camera reading (the same params as detectMove), read as men.
-// A camera reading can be held back while something is over the board:
-//   maxStrayCells — pieces only sit on dark squares, so light squares showing something are a
-//                   hand (or arm) in view: more than this many beyond the few the loaded board
-//                   itself lights (pieces spill into their neighbours); -1 (default) = don't check.
-//   settleReads   — only load a reading once this many reads in a row agree (default 1),
-//                   so a hand moving over the board never lands on it.
-// Outputs applied (loaded this read), blocked (held back: something over the board),
-// strayCells and steadyReads; whiteCount/blackCount are always the board as loaded.
-plugin.Step("setBoard", (ctx, p) =>
+// Set the whole tracked board from explicit 32-element boolean (or 0/1) lists, indexed by
+// dark-square number — one job: load a known position. A camera reading is its own step
+// (readBoard), and single-square edits are the placePiece / movePiece / … primitives below.
+StepResult DoSetBoard(IPluginContext c, StepParams p, bool camera)
 {
     var turn = p.GetString("turn", "black");
     StepResult result;
-    if (p.Has("whiteCells") || p.Has("blackCells"))
+    // `camera` is the readBoard step; setBoard also takes the camera path when cells are
+    // supplied, so a program saved before the split (setBoard from the camera) still runs.
+    if (camera || p.Has("whiteCells") || p.Has("blackCells"))
     {
         var (white, black, turns) = ReadCamera(p);
         result = game.SetBoardFromCamera(white, black, turns, turn,
@@ -67,6 +61,59 @@ plugin.Step("setBoard", (ctx, p) =>
         result = game.SetBoard(
             ReadBoolList(p, "white"), ReadBoolList(p, "black"),
             ReadBoolList(p, "whiteKings"), ReadBoolList(p, "blackKings"), turn);
+    game.Publish(c);
+    return result;
+}
+plugin.Step("setBoard",  (ctx, p) => Task.FromResult(DoSetBoard(ctx, p, camera: false)));
+
+// Load what the camera sees as the board (read as men). The settle/stray-hand guarding that
+// used to be bolted onto setBoard lives here, with the vision pipeline that feeds it.
+//   maxStrayCells — light squares showing something beyond piece spill = a hand/arm in view;
+//                   hold the reading back. -1 (default) = don't check.
+//   settleReads   — only load once this many reads in a row agree (default 1).
+// Outputs: applied (loaded this read), blocked (held back), strayCells, steadyReads, counts.
+plugin.Step("readBoard", (ctx, p) => Task.FromResult(DoSetBoard(ctx, p, camera: true)));
+
+// ── Board editing primitives ──────────────────────────────────────────────────
+// Each edits the drawn/tracked board directly and does one thing: they do not check the rules
+// or change whose turn it is. Build a position, drive the 3D scene, or set up a demo with them.
+
+// Put a man (or king) of a colour on a square, overwriting whatever is there. "Load spot with colour."
+plugin.Step("placePiece", (ctx, p) =>
+{
+    var result = game.PlacePiece(p.GetInt("square", -1), p.GetString("color", "black"), p.GetBool("king"));
+    game.Publish(ctx);
+    return Task.FromResult(result);
+});
+
+// Move the piece on one square to another, carrying its colour and king flag. "Move checker A→B."
+plugin.Step("movePiece", (ctx, p) =>
+{
+    var result = game.MovePiece(p.GetInt("from", -1), p.GetInt("to", -1));
+    game.Publish(ctx);
+    return Task.FromResult(result);
+});
+
+// Crown the piece on a square. "King a spot."
+plugin.Step("kingPiece", (ctx, p) =>
+{
+    var result = game.KingPiece(p.GetInt("square", -1));
+    game.Publish(ctx);
+    return Task.FromResult(result);
+});
+
+// Take the piece off a square.
+plugin.Step("removePiece", (ctx, p) =>
+{
+    var result = game.RemovePiece(p.GetInt("square", -1));
+    game.Publish(ctx);
+    return Task.FromResult(result);
+});
+
+// Empty the whole board.
+plugin.Step("clearBoard", (ctx, p) =>
+{
+    var result = game.ClearBoard();
     game.Publish(ctx);
     return Task.FromResult(result);
 });
@@ -142,6 +189,10 @@ plugin.OnAction("tapSquare", (ctx, args) =>
     game.Publish(ctx);
     return Task.FromResult<object?>(game.BuildView());
 });
+
+// Read-only: return the current board view without touching the GUI selection. The app's 3D board
+// viewer polls this to draw the pieces; it must not clear a square the user just tapped.
+plugin.OnAction("getBoard", (ctx, args) => Task.FromResult<object?>(game.BuildView()));
 
 // Let the robot (the side to move) pick and play its move.
 plugin.OnAction("aiMove", async (ctx, args) =>
@@ -322,6 +373,106 @@ sealed class Game
                 ["gameOver"] = over,
                 ["winner"] = winner,
             };
+        }
+    }
+
+    // ── Board editing primitives (direct board edits; no rules, no turn change) ──
+
+    // A square set to one colour's man or king, clearing anything that was there.
+    private static Board WithSquare(Board b, int sq, Side side, bool king)
+    {
+        uint bit = 1u << sq;
+        uint white = b.White & ~bit, black = b.Black & ~bit;
+        uint wk = b.WhiteKings & ~bit, bk = b.BlackKings & ~bit;
+        if (side == Side.White) { white |= bit; if (king) wk |= bit; }
+        else                    { black |= bit; if (king) bk |= bit; }
+        return new Board(white, black, wk, bk);
+    }
+
+    private static Board WithoutSquare(Board b, int sq)
+    {
+        uint keep = ~(1u << sq);
+        return new Board(b.White & keep, b.Black & keep, b.WhiteKings & keep, b.BlackKings & keep);
+    }
+
+    private static bool OnBoard(int sq) => sq >= 0 && sq < CheckersEngine.BoardSquares;
+
+    public StepResult PlacePiece(int square, string color, bool king)
+    {
+        lock (_gate)
+        {
+            if (!OnBoard(square)) return new StepResult { ["ok"] = false, ["occupied"] = false };
+            bool occupied = (_board.Occupied & (1u << square)) != 0;
+            var side = ParseSide(color, Side.Black);
+            _board = WithSquare(_board, square, side, king);
+            _selected = -1;
+            _moveText = $"Placed {Name(side)}{(king ? " king" : "")} on {square}";
+            return new StepResult { ["ok"] = true, ["occupied"] = occupied };
+        }
+    }
+
+    public StepResult MovePiece(int from, int to)
+    {
+        lock (_gate)
+        {
+            if (!OnBoard(from) || !OnBoard(to) || from == to) return new StepResult { ["moved"] = false };
+            uint fbit = 1u << from;
+            Side side;
+            if ((_board.White & fbit) != 0) side = Side.White;
+            else if ((_board.Black & fbit) != 0) side = Side.Black;
+            else return new StepResult { ["moved"] = false };
+            bool king = (_board.Kings(side) & fbit) != 0;
+            _board = WithSquare(WithoutSquare(_board, from), to, side, king);
+            _lastFrom = from; _lastTo = to; _selected = -1;
+            _moveText = $"Moved {Name(side)} {from}->{to}";
+            return new StepResult { ["moved"] = true, ["color"] = Name(side), ["king"] = king };
+        }
+    }
+
+    public StepResult KingPiece(int square)
+    {
+        lock (_gate)
+        {
+            if (!OnBoard(square)) return new StepResult { ["kinged"] = false };
+            uint bit = 1u << square;
+            if ((_board.White & bit) != 0)
+            {
+                _board = new Board(_board.White, _board.Black, _board.WhiteKings | bit, _board.BlackKings);
+                _moveText = $"Crowned white on {square}";
+                return new StepResult { ["kinged"] = true };
+            }
+            if ((_board.Black & bit) != 0)
+            {
+                _board = new Board(_board.White, _board.Black, _board.WhiteKings, _board.BlackKings | bit);
+                _moveText = $"Crowned black on {square}";
+                return new StepResult { ["kinged"] = true };
+            }
+            return new StepResult { ["kinged"] = false };
+        }
+    }
+
+    public StepResult RemovePiece(int square)
+    {
+        lock (_gate)
+        {
+            if (!OnBoard(square)) return new StepResult { ["removed"] = false };
+            bool had = (_board.Occupied & (1u << square)) != 0;
+            _board = WithoutSquare(_board, square);
+            if (square == _selected) _selected = -1;
+            if (had) _moveText = $"Removed piece on {square}";
+            return new StepResult { ["removed"] = had };
+        }
+    }
+
+    public StepResult ClearBoard()
+    {
+        lock (_gate)
+        {
+            _board = new Board(0, 0, 0, 0);
+            _lastFrom = _lastTo = -1;
+            _selected = -1;
+            _moveText = "Board cleared";
+            return new StepResult { ["cleared"] = true };
         }
     }
 

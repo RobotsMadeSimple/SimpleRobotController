@@ -1,11 +1,11 @@
 // Builds "Checkers Vision Live": a vision test loop with no motion. It keeps running the board
-// vision program and loads what the camera sees into the checkers plugin (setBoard from camera
-// cells), so the plugin's board GUI shows the camera's reading live. Kings read as men.
+// vision program and loads what the camera sees into the checkers plugin (the readBoard step,
+// from camera cells), so the plugin's board GUI shows the camera's reading live. Kings read as men.
 //
 // A dedicated vision program (checkers-hand, built by checkers-hand.mjs) decides whether a hand is
 // over the board, from whole-board signals that a hand changes a lot: edge density and grey stdDev
 // (a smooth hand over the busy board drops both) and skin-colour % (a hand raises it). While a hand
-// is seen the board HOLDS its last reading (the setBoard step is skipped); the "Board clear" lamp
+// is seen the board HOLDS its last reading (the readBoard step is skipped); the "Board clear" lamp
 // and the hold are both driven by that one hand signal, not by the piece counts.
 // Its display page shows the plugin board beside the camera frame, the piece counts and Run/Stop.
 //   node checkers-vision-live.mjs json [visionProgramId] [orientation]   print the program JSON
@@ -83,7 +83,7 @@ function program(cameraId) {
   // three signals separates best for this camera.
   const decideHand = iff(["$skinPct > $handSkinMin"], [setv("handSeen", "1")], [setv("handSeen", "0")]);
   const snap = { id: id("cap"), type: "CaptureImage", name: "Keep the frame for the display page", captureImageVariableName: "camera", captureImageCameraId: cameraId };
-  const show = { id: id("pl"), type: "Plugin", name: "Show it on the plugin board", pluginId: "checkers", pluginStepId: "setBoard",
+  const show = { id: id("pl"), type: "Plugin", name: "Show it on the plugin board", pluginId: "checkers", pluginStepId: "readBoard",
     pluginParams: { whiteCells: "$whiteCells", blackCells: "$blackCells", minCoverage: "$minCoverage", orientation: ORIENTATION, bothMeans: "white", turn: "black",
       settleReads: "$settleReads", maxStrayCells: "$maxStray" },
     pluginOutputs: [{ key: "whiteCount", variableName: "whiteSeen" }, { key: "blackCount", variableName: "blackSeen" }] };

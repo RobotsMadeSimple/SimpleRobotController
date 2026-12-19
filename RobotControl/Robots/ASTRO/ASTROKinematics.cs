@@ -12,11 +12,9 @@ namespace Controller.RobotControl.Robots.ASTRO
         // ======= Mechanical Offset =======
         // Offset from J1 column center to J4 axis (mm)
         // Expressed in flange-local coordinates
-        private static readonly Vector3 J4OffsetLocal = new Vector3(
-            0f,  // X offset (Radial Offset)
-            -58.5f,   // Y offset (Offcenter Distance) — CAD measures 58.5 mm (J1 axis to J4 axis)
-            0f    // Z offset
-        );
+        // ASTRO: CAD measures 58.5 mm (J1 axis to J4 axis). The ASTRO Mini passes its own.
+        public const double AstroJ4OffsetMm = 58.5;
+        private readonly Vector3 J4OffsetLocal;
 
         // ======= Interpolated Joints =======
         public RotaryJoint InterpolatedJoint1 { get; }
@@ -36,8 +34,14 @@ namespace Controller.RobotControl.Robots.ASTRO
         public ASTROKinematics(
             double j1GearRatio    = 120.0 / 30.0,
             double j4GearRatio    = 10.0,
-            double coreXyPulleyPcd = 19.099)
+            double coreXyPulleyPcd = 19.099,
+            double j4OffsetMm      = AstroJ4OffsetMm)
         {
+            J4OffsetLocal = new Vector3(
+                0f,                  // X offset (Radial Offset)
+                -(float)j4OffsetMm,  // Y offset (Offcenter Distance)
+                0f);                 // Z offset
+
             if (j1GearRatio     <= 0) j1GearRatio     = 120.0 / 30.0;
             if (j4GearRatio     <= 0) j4GearRatio     = 10.0;
             if (coreXyPulleyPcd <= 0) coreXyPulleyPcd = pulley30tPcd;
@@ -69,7 +73,7 @@ namespace Controller.RobotControl.Robots.ASTRO
             Forward(joints.X * Math.PI / 180.0, joints.X, joints.RZ * Math.PI / 180.0, joints.RZ,
                     joints.Y, joints.Z, toolOffset);
 
-        private static Vector6 Forward(double j1Rad, double j1Deg, double j4Rad, double j4Deg,
+        private Vector6 Forward(double j1Rad, double j1Deg, double j4Rad, double j4Deg,
                                        double radial, double flangeZ, Vector6 toolOffset)
         {
             // --- Flange centerline position ---

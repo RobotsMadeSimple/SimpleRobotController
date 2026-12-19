@@ -25,6 +25,7 @@ internal sealed class ConfigCommands
         return new
         {
             robotType                 = c.RobotType,
+            motionDriver              = c.MotionDriver,
             homingSpeed               = c.HomingSpeed,
             homingSlowSpeed           = c.HomingSlowSpeed,
             homingBackoffMm           = c.HomingBackoffMm,
@@ -117,6 +118,11 @@ internal sealed class ConfigCommands
         }
         string? prevRobotType = c.RobotType;
 
+        // Driver board: saved now, used from the next controller start (its threads own the hardware).
+        if (p.MotionDriver != null && !Controllers.MotionDrivers.IsKnown(p.MotionDriver))
+            return new { ok = false, error = $"Unknown motionDriver '{p.MotionDriver}' (STB4100 or SerialStepper)." };
+        if (p.MotionDriver != null) c.MotionDriver = p.MotionDriver;
+
         // Motion profile: "trapezoid" | "scurve" — anything else rejects the patch up front.
         var profileKind = p.MotionProfile != null ? MotionProfilers.MotionProfileSettings.ParseKind(p.MotionProfile) : null;
         if (p.MotionProfile != null && profileKind == null)
@@ -147,7 +153,15 @@ internal sealed class ConfigCommands
         if (p.JogSlowSpeed.HasValue)              c.JogSlowSpeed              = p.JogSlowSpeed.Value;
         if (p.JogNormalSpeed.HasValue)            c.JogNormalSpeed            = p.JogNormalSpeed.Value;
         if (p.JogFastSpeed.HasValue)              c.JogFastSpeed              = p.JogFastSpeed.Value;
-        if (p.RobotType != null)                  { c.RobotType               = p.RobotType;             kinematicsChanged = true; }
+        if (p.RobotType != null)
+        {
+            // A new type starts from that robot's own gearing/steps/lengths (fields later in this
+            // same patch still override them).
+            if (!string.Equals(p.RobotType, c.RobotType, StringComparison.Ordinal))
+                RobotPresets.ApplyMotorSetup(c, p.RobotType, build: true);
+            c.RobotType = p.RobotType;
+            kinematicsChanged = true;
+        }
         bool astroMotorConfigChanged = false;
         if (p.AstroStepsPerRevM1.HasValue) { c.AstroStepsPerRevM1 = p.AstroStepsPerRevM1.Value; astroMotorConfigChanged = true; }
         if (p.AstroStepsPerRevM2.HasValue) { c.AstroStepsPerRevM2 = p.AstroStepsPerRevM2.Value; astroMotorConfigChanged = true; }
@@ -258,6 +272,8 @@ internal sealed class ConfigCommands
             c.CncMmPerRevY     = d.CncMmPerRevY;
             c.CncMmPerRevZ     = d.CncMmPerRevZ;
             c.CncDegPerRevRZ   = d.CncDegPerRevRZ;
+            // The ASTRO family's defaults depend on which robot it is (ASTRO vs ASTRO Mini).
+            RobotPresets.ApplyMotorSetup(c, c.RobotType, build: false);
 
             _robot.ReapplyConfigOnMotionThread(false, true);
             RobotConfigService.Save(c);
@@ -270,7 +286,8 @@ internal sealed class ConfigCommands
 
         // Preserve robot type + device/topology toggles; reset everything else to defaults.
         d.RobotType       = c.RobotType;
-        d.EnableMdns      = c.EnableMdns;
+        d.MotionDriver    = c.MotionDriver;   // hardware wiring, not tuning
+        d.EnableMdns     = c.EnableMdns;
         d.EnableIoDevices = c.EnableIoDevices;
         d.EnableRelayCard = c.EnableRelayCard;
         d.EnableAuxAxis   = c.EnableAuxAxis;
@@ -281,6 +298,8 @@ internal sealed class ConfigCommands
         d.ActiveCellId          = c.ActiveCellId;
         // The e-stop input is safety wiring, not tuning — a settings reset never turns it off.
         d.Estop                 = c.Estop;
+        // Motor setup defaults follow the robot (an ASTRO Mini is not reset to ASTRO gearing).
+        RobotPresets.ApplyMotorSetup(d, d.RobotType, build: false);
 
         _robot.ResetConfigOnMotionThread(d);
         RobotConfigService.Save(d);

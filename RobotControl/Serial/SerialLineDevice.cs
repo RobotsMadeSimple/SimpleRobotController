@@ -468,7 +468,9 @@ namespace Controller.RobotControl.Serial
                 }
                 catch (TimeoutException) { /* normal — no data this tick */ }
                 catch (InvalidOperationException) { break; /* port closed */ }
-                catch (IOException) when (CatchIOException) { break; /* USB unplugged / device gone */ }
+                // USB unplugged / device gone. On Windows a yanked USB-serial adapter can surface as
+                // OperationCanceledException ("The operation was canceled") instead of an IOException.
+                catch (Exception ex) when (CatchIOException && ex is IOException or OperationCanceledException) { break; }
             }
 
             try { _port.Close(); } catch { }

@@ -107,14 +107,30 @@ the flange link's transform. The viewer shows the tool whose `controllerTool` ma
 controller's active tool id (`activeToolId` in GetStatus); a tool with no `controllerTool` is
 shown when no other tool matches. A package with one tool and no ids always shows it.
 
+**`transform` (optional placement).** Instead of baking the mount pose into the GLB, a tool (or
+fixture, §3.3) may carry a `transform` and keep its mesh authored at its own clean origin:
+
+```jsonc
+"transform": { "x": 58.5, "y": -319.8, "z": 311.1, "rx": 180, "ry": 0, "rz": 0 }
+```
+
+Millimetres and degrees, rotation `R = Rz·Ry·Rx` (the controller pose convention); absent / all-zero
+= identity. For a **tool** it is the mount on the flange, applied in the base frame at the zero pose
+(the tool's own-frame geometry lands at the flange, then rides the flange link; moving parts inherit
+it). For a **fixture** it places the geometry in the base frame. The scene editor edits these, so a
+model can be repositioned without re-exporting its GLB. The controller stores it verbatim (the cell
+package format is schemaless beyond the checks in §4); only the viewer interprets it.
+
 ### 3.3 Fixtures
 
 ```jsonc
 { "id": "checker-board", "name": "Checker board", "meshes": [ { "mesh": "meshes/checker-board.glb" } ],
-  "shapes": [], "collision": true }
+  "shapes": [], "collision": true,
+  "transform": { "x": 0, "y": -420, "z": 0 } }   // optional placement (§3.2)
 ```
 
-Static geometry in the base frame. `collision` is stored for later collision checks.
+Static geometry in the base frame, placed by the optional `transform` (§3.2). `collision` is stored
+for later collision checks.
 
 ## 4. Controller
 

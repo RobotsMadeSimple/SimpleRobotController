@@ -15,6 +15,7 @@ public class SetRobotIdentityParams
 public class SetRobotConfigParams
 {
     [JsonPropertyName("robotType")]                 public string? RobotType                 { get; set; }
+    [JsonPropertyName("motionDriver")]              public string? MotionDriver              { get; set; }
     [JsonPropertyName("homingSpeed")]               public double? HomingSpeed               { get; set; }
     [JsonPropertyName("homingSlowSpeed")]           public double? HomingSlowSpeed           { get; set; }
     [JsonPropertyName("homingBackoffMm")]           public double? HomingBackoffMm           { get; set; }

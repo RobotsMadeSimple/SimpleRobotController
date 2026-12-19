@@ -1,4 +1,5 @@
 using Controller.RobotControl.Commands;
+using Controller.RobotControl.Controllers;
 using Controller.RobotControl.Controllers.STB4100;
 using Controller.RobotControl.Hosting;
 using Controller.RobotControl.Persistence;
@@ -34,7 +35,10 @@ namespace Controller.RobotControl
         public BuiltProgramRepository builtProgramRepo = new();
         public GridRepository  gridRepo  = new();
         public StackRepository stackRepo = new();
-        public STB4100 stb = new();
+        /// <summary>The motor driver board (STB4100 by default, or a step-stream serial board).
+        /// Picked from <see cref="RobotConfig.MotionDriver"/> by <see cref="SetConfig"/> before
+        /// <see cref="Start"/>; a later change takes effect on the next controller start.</summary>
+        public IMotionDriver stb { get; private set; } = new STB4100();
         private RobotIdentity _identity = new();
         public Action<RobotIdentity>? OnIdentityChanged;
         // ── Motion error latch ────────────────────────────────────────────
@@ -924,6 +928,9 @@ namespace Controller.RobotControl
         {
             var prevType = _config.RobotType;
             _config = config;
+            // The driver board can only be swapped before Start(): its threads own the hardware.
+            if (Volatile.Read(ref _started) == 0 && stb.Kind != (MotionDrivers.IsKnown(config.MotionDriver) ? config.MotionDriver : MotionDrivers.Stb4100))
+                stb = MotionDrivers.Create(config.MotionDriver);
             ApplyMotorDirections();
             InitializeKinematics();
             // A robot-type switch rebuilds the kinematics and invalidates every joint's
@@ -958,7 +965,8 @@ namespace Controller.RobotControl
                 _kinematics = new ASTROKinematics(
                     _config.AstroJoint1GearRatio,
                     _config.AstroJoint4GearRatio,
-                    _config.AstroCoreXyPulleyPcdMm);
+                    _config.AstroCoreXyPulleyPcdMm,
+                    RobotPresets.J4OffsetMm(_config.RobotType));
             }
         }
 

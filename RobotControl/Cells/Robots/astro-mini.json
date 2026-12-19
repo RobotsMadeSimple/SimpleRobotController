@@ -1,0 +1,880 @@
+{
+  "name": "ASTRO Mini",
+  "description": "RobotsMadeSimple ASTRO Mini: J1 rotary base (5:1 belt), J2/J3 CoreXY vertical + reach on 2020 / MGN12, J4 direct-drive wrist. Simplified from the ASTRO Mini Fusion assembly (envelope boxes / cylinders of each moving group). Lengths in mm, angles in degrees, in the robot's base frame (Z up, the J1 axis through the origin), at the 'zero pose' the geometry is drawn in: the reach pointing -Y.",
+  "units": "mm",
+  "flange": "Wrist",
+  "adjustable": [
+    {
+      "id": "vertical",
+      "setting": "astroVerticalTravelMm",
+      "nominal": 200,
+      "direction": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "radial",
+      "setting": "astroRadialTravelMm",
+      "nominal": 250,
+      "direction": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "joints": [
+    {
+      "name": "J1",
+      "type": "revolute",
+      "parent": "Base",
+      "child": "Turret",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "value": {
+        "field": "joint1Angle",
+        "scale": -1.0,
+        "zero": 90.0
+      },
+      "comment": "Same convention as ASTRO: controller J1 = 90 deg points the reach along -Y; +J1 turns clockwise seen from above."
+    },
+    {
+      "name": "J2",
+      "type": "prismatic",
+      "parent": "Turret",
+      "child": "Carriage",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "value": {
+        "field": "joint2Z",
+        "scale": 1.0,
+        "zero": 129.3
+      },
+      "comment": "Vertical: the controller's joint2Z is the J4 flange height; 129.3 mm in the drawn pose."
+    },
+    {
+      "name": "J3",
+      "type": "prismatic",
+      "parent": "Carriage",
+      "child": "Reach",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        -1,
+        0
+      ],
+      "value": {
+        "field": "joint2X",
+        "scale": 1.0,
+        "zero": 167.53
+      },
+      "comment": "Radial reach: the controller's joint2X is the flange's distance along the reach; 167.53 mm in the drawn pose."
+    },
+    {
+      "name": "J4",
+      "type": "revolute",
+      "parent": "Reach",
+      "child": "Wrist",
+      "origin": [
+        37.0,
+        -167.53,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "value": {
+        "field": "joint4Angle",
+        "scale": -1.0,
+        "zero": 0.0
+      },
+      "comment": "Wrist, 37.0 mm off the reach line (+X, same side as ASTRO's 58.5) - the J4 motor shaft / coupler axis."
+    }
+  ],
+  "links": [
+    {
+      "name": "Base",
+      "color": [
+        60,
+        60,
+        66
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 52,
+          "z": [
+            -10,
+            0
+          ],
+          "name": "Mount Plate",
+          "holes": [
+            {
+              "center": [
+                46.5,
+                0.0
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                23.25,
+                40.27
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                -23.25,
+                40.27
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                -46.5,
+                0.0
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                -23.25,
+                -40.27
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                23.25,
+                -40.27
+              ],
+              "diameter": 4.5,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "M4 table mounting"
+            },
+            {
+              "center": [
+                0,
+                0
+              ],
+              "diameter": 16.0,
+              "z": [
+                -10,
+                0
+              ],
+              "name": "centre"
+            }
+          ]
+        },
+        {
+          "type": "cylinder",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 40,
+          "z": [
+            0,
+            12
+          ]
+        },
+        {
+          "type": "cylinder",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 31.6,
+          "z": [
+            12,
+            21.2
+          ],
+          "name": "100T J1 pulley"
+        },
+        {
+          "type": "cylinder",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 13.8,
+          "z": [
+            21.2,
+            29.2
+          ],
+          "color": [
+            150,
+            150,
+            155
+          ],
+          "name": "RU28 inner ring"
+        }
+      ],
+      "comment": "The J1 Flange Base Mount from the ASTRO Mini CAD: 104 mm x 10 mm foot with 6 x 4.5 mm (M4 clearance) table holes on a 93 mm circle, the 100T J1 pulley and the RU28 inner ring."
+    },
+    {
+      "name": "Turret",
+      "color": [
+        200,
+        60,
+        50
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 26,
+          "z": [
+            21.2,
+            29.2
+          ],
+          "color": [
+            150,
+            150,
+            155
+          ],
+          "name": "RU28 outer ring"
+        },
+        {
+          "type": "box",
+          "min": [
+            -78.5,
+            -26,
+            29.2
+          ],
+          "max": [
+            26,
+            26,
+            45.45
+          ],
+          "name": "J1 J2 Interface Plate"
+        },
+        {
+          "type": "box",
+          "min": [
+            -31,
+            -26,
+            45.45
+          ],
+          "max": [
+            -8.5,
+            68.65,
+            71.2
+          ]
+        },
+        {
+          "type": "box",
+          "min": [
+            -74.5,
+            -21,
+            35.4
+          ],
+          "max": [
+            -32.5,
+            21,
+            76.9
+          ],
+          "color": [
+            40,
+            40,
+            44
+          ],
+          "name": "J1 motor"
+        },
+        {
+          "type": "cylinder",
+          "center": [
+            -53.5,
+            0
+          ],
+          "radius": 7.5,
+          "z": [
+            10.8,
+            26.8
+          ],
+          "color": [
+            150,
+            150,
+            155
+          ],
+          "name": "J1 pinion"
+        },
+        {
+          "type": "box",
+          "min": [
+            -63,
+            27,
+            30.2
+          ],
+          "max": [
+            -21,
+            69,
+            72.2
+          ],
+          "color": [
+            40,
+            40,
+            44
+          ],
+          "name": "J2 lower motor"
+        },
+        {
+          "type": "box",
+          "min": [
+            -31,
+            -10,
+            71.2
+          ],
+          "max": [
+            -11,
+            10,
+            271.2
+          ],
+          "color": [
+            170,
+            172,
+            178
+          ],
+          "adjust": {
+            "id": "vertical",
+            "role": "stretch"
+          },
+          "name": "2020 column"
+        },
+        {
+          "type": "box",
+          "min": [
+            -11,
+            -6,
+            71.2
+          ],
+          "max": [
+            -3,
+            6,
+            271.2
+          ],
+          "color": [
+            120,
+            122,
+            128
+          ],
+          "adjust": {
+            "id": "vertical",
+            "role": "stretch"
+          },
+          "name": "MGN12 rail"
+        },
+        {
+          "type": "box",
+          "min": [
+            -31,
+            -68.55,
+            271.2
+          ],
+          "max": [
+            -8.5,
+            17.86,
+            313.2
+          ],
+          "adjust": {
+            "id": "vertical",
+            "role": "end"
+          },
+          "name": "J2 Top Motor Plate"
+        },
+        {
+          "type": "box",
+          "min": [
+            -63,
+            -68.9,
+            270.2
+          ],
+          "max": [
+            -21,
+            -26.9,
+            312.2
+          ],
+          "color": [
+            40,
+            40,
+            44
+          ],
+          "adjust": {
+            "id": "vertical",
+            "role": "end"
+          },
+          "name": "J2 upper motor"
+        },
+        {
+          "type": "box",
+          "min": [
+            -51,
+            -9.9,
+            230.3
+          ],
+          "max": [
+            -27,
+            60.1,
+            252.6
+          ],
+          "adjust": {
+            "id": "vertical",
+            "role": "end"
+          },
+          "name": "J2 J3 sensor bracket"
+        }
+      ]
+    },
+    {
+      "name": "Carriage",
+      "color": [
+        200,
+        60,
+        50
+      ],
+      "shapes": [
+        {
+          "type": "box",
+          "min": [
+            -8,
+            -13.4,
+            141.6
+          ],
+          "max": [
+            2,
+            13.6,
+            187
+          ],
+          "color": [
+            150,
+            150,
+            155
+          ],
+          "name": "J2 MGN12H"
+        },
+        {
+          "type": "box",
+          "min": [
+            2,
+            -33.9,
+            142.3
+          ],
+          "max": [
+            14,
+            34.1,
+            186.3
+          ],
+          "name": "J2/J3 rail mount plates"
+        },
+        {
+          "type": "box",
+          "min": [
+            -7.5,
+            -32.9,
+            142.55
+          ],
+          "max": [
+            1,
+            -14.9,
+            186.05
+          ],
+          "color": [
+            120,
+            122,
+            128
+          ],
+          "name": "carriage idlers"
+        },
+        {
+          "type": "box",
+          "min": [
+            -7.5,
+            15.1,
+            142.55
+          ],
+          "max": [
+            1,
+            33.1,
+            186.05
+          ],
+          "color": [
+            120,
+            122,
+            128
+          ],
+          "name": "carriage idlers"
+        },
+        {
+          "type": "box",
+          "min": [
+            14,
+            -22.6,
+            150.8
+          ],
+          "max": [
+            24,
+            22.8,
+            177.8
+          ],
+          "color": [
+            150,
+            150,
+            155
+          ],
+          "name": "J3 MGN12H"
+        }
+      ]
+    },
+    {
+      "name": "Reach",
+      "color": [
+        170,
+        172,
+        178
+      ],
+      "shapes": [
+        {
+          "type": "box",
+          "min": [
+            27,
+            -145.53,
+            154.3
+          ],
+          "max": [
+            47,
+            104.47,
+            174.3
+          ],
+          "color": [
+            170,
+            172,
+            178
+          ],
+          "adjust": {
+            "id": "radial",
+            "role": "stretch"
+          },
+          "name": "2020 beam"
+        },
+        {
+          "type": "box",
+          "min": [
+            19,
+            -120.53,
+            158.3
+          ],
+          "max": [
+            27,
+            79.47,
+            170.3
+          ],
+          "color": [
+            120,
+            122,
+            128
+          ],
+          "adjust": {
+            "id": "radial",
+            "role": "stretch"
+          },
+          "name": "MGN12 rail"
+        },
+        {
+          "type": "box",
+          "min": [
+            2,
+            79.47,
+            154.3
+          ],
+          "max": [
+            27,
+            114.72,
+            174.3
+          ],
+          "color": [
+            200,
+            60,
+            50
+          ],
+          "adjust": {
+            "id": "radial",
+            "role": "end"
+          },
+          "name": "Idler Mount"
+        },
+        {
+          "type": "box",
+          "min": [
+            -8,
+            100.72,
+            155.3
+          ],
+          "max": [
+            0.5,
+            118.72,
+            173.3
+          ],
+          "color": [
+            120,
+            122,
+            128
+          ],
+          "adjust": {
+            "id": "radial",
+            "role": "end"
+          },
+          "name": "toothed idler"
+        },
+        {
+          "type": "box",
+          "min": [
+            -12,
+            -146.53,
+            154.3
+          ],
+          "max": [
+            27,
+            -120.53,
+            174.3
+          ],
+          "color": [
+            200,
+            60,
+            50
+          ],
+          "name": "Belt Clamp"
+        },
+        {
+          "type": "box",
+          "min": [
+            -11.25,
+            -146.53,
+            151.35
+          ],
+          "max": [
+            4.75,
+            -130.53,
+            177.25
+          ],
+          "color": [
+            200,
+            60,
+            50
+          ],
+          "name": "belt clamp plates"
+        },
+        {
+          "type": "box",
+          "min": [
+            15,
+            -189.53,
+            142.3
+          ],
+          "max": [
+            59,
+            -105.53,
+            154.3
+          ],
+          "color": [
+            200,
+            60,
+            50
+          ],
+          "name": "J4 Motor Plate"
+        },
+        {
+          "type": "box",
+          "min": [
+            16.0,
+            -188.53,
+            152.3
+          ],
+          "max": [
+            58.0,
+            -146.53,
+            193.8
+          ],
+          "color": [
+            40,
+            40,
+            44
+          ],
+          "name": "J4 motor"
+        }
+      ]
+    },
+    {
+      "name": "Wrist",
+      "color": [
+        150,
+        150,
+        155
+      ],
+      "shapes": [
+        {
+          "type": "cylinder",
+          "center": [
+            37.0,
+            -167.53
+          ],
+          "radius": 11,
+          "z": [
+            129.3,
+            131.3
+          ],
+          "name": "Flange",
+          "holes": [
+            {
+              "center": [
+                44.03,
+                -171.35
+              ],
+              "diameter": 3.4,
+              "z": [
+                129.3,
+                131.3
+              ],
+              "name": "tool mounting"
+            },
+            {
+              "center": [
+                33.19,
+                -174.57
+              ],
+              "diameter": 3.4,
+              "z": [
+                129.3,
+                131.3
+              ],
+              "name": "tool mounting"
+            },
+            {
+              "center": [
+                29.97,
+                -163.72
+              ],
+              "diameter": 3.4,
+              "z": [
+                129.3,
+                131.3
+              ],
+              "name": "tool mounting"
+            },
+            {
+              "center": [
+                40.81,
+                -160.5
+              ],
+              "diameter": 3.4,
+              "z": [
+                129.3,
+                131.3
+              ],
+              "name": "tool mounting"
+            },
+            {
+              "center": [
+                37.0,
+                -167.53
+              ],
+              "diameter": 5.0,
+              "z": [
+                129.3,
+                131.3
+              ],
+              "name": "bore"
+            }
+          ]
+        },
+        {
+          "type": "cylinder",
+          "center": [
+            37.0,
+            -167.53
+          ],
+          "radius": 5,
+          "z": [
+            131.3,
+            141.3
+          ],
+          "name": "Hub",
+          "holes": [
+            {
+              "center": [
+                37.0,
+                -167.53
+              ],
+              "diameter": 5.0,
+              "z": [
+                131.3,
+                141.3
+              ],
+              "name": "bore"
+            }
+          ]
+        }
+      ],
+      "comment": "The J4 rigid flange coupling (uxcell 5 mm bore, 22 mm flange) straight on the J4 NEMA 17 shaft: tools bolt to its face by 4 x 3.4 mm holes on a 16 mm circle."
+    }
+  ]
+}

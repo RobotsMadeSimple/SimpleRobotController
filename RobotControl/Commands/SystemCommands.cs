@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Controller.RobotControl.AuxAxis;
 using Controller.RobotControl.UsbRelay;
 
 namespace Controller.RobotControl.Commands;
@@ -74,8 +75,32 @@ internal sealed class SystemCommands
         var estop  = robot.Estop.State;
         string homingState = robot.HomingState;
 
+        // Aux axis positions (linear mm per axis, keyed "<deviceId>:<axisIndex>") so the 3D viewer can
+        // animate position-driven mechanisms — a servo gripper's jaws, a silo lift — live from the
+        // broadcast. mm when the axis is Linear with mmPerRev set, else raw steps.
+        var auxAxes = new Dictionary<string, double>();
+        // How many parts each Silo-role axis is holding right now, keyed the same "<deviceId>:<axisIndex>"
+        // as auxAxes — so the 3D viewer can show a silo's live fill (not a permanently full stack).
+        var siloCounts = new Dictionary<string, double>();
+        foreach (var dev in robot.AuxAxisManager.GetState())
+            foreach (var ax in dev.Axes)
+            {
+                double denom = ax.StepsPerRev * (ax.GearRatio == 0 ? 1 : ax.GearRatio);
+                double mm = ax.AxisType == AuxAxisType.Linear && ax.MmPerRev > 0 && denom != 0
+                    ? ax.Position * ax.MmPerRev / denom
+                    : ax.Position;
+                auxAxes[$"{dev.DeviceId}:{ax.AxisIndex}"] = mm;
+                if (robot.AuxAxisManager.GetAxisConfig(dev.DeviceId, ax.AxisIndex) is { Role: AuxAxisRole.Silo } silo)
+                    siloCounts[$"{dev.DeviceId}:{ax.AxisIndex}"] = silo.SiloCount;
+            }
+
         return new
         {
+            // Aux axis linear positions, for position-driven 3D viewer animation (see above).
+            auxAxes,
+            // Live part count per Silo-role aux axis, for the 3D viewer's silo fill.
+            siloCounts,
+
             moving = robot.IsMoving,
             wasHomed = robot.Homed,
             // Per-joint referenced state [J1/X, Horizontal/Y, Vertical/Z, J4/RZ] — a joint is
@@ -88,6 +113,8 @@ internal sealed class SystemCommands
             // the recordings list only on change (not every poll).
             lastRecordingUpdate = robot.IoHistory.LastRecordingUpdate,
             driverConnected = stb.connected,
+            motionDriver = stb.Kind,
+            motionBoard = (stb as Controller.RobotControl.Controllers.SerialStepper.SerialStepperDriver)?.Board,
             driverOk = stb.connected && stb.status != 0,
 
             x = position.X,

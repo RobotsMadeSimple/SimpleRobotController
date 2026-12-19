@@ -274,19 +274,31 @@ public class AuxAxisLivePositionTests
     }
 
     [Fact]
-    public void SimIndexedMoveReportsLivePositionBetweenTicks()
+    public void SimIndexedMoveRampsTrapezoidallyAndLandsOnTarget()
     {
         var d = NewDevice(posCaps: false);
-        d.StartMove(0, 1000, 2000, 10000, 10000);
+        d.StartMove(0, 1000, 2000, 10000, 10000);      // 1000 steps, cruise 2000/s, accel/decel 10000/s²
         Assert.True(d.IsMoving);
-        d.SimStep(Ticks(T0Ms));
-        d.SimStep(Ticks(T0Ms + 100));                  // 200 steps
-        d.TryGetLivePositionAt(0, Ticks(T0Ms + 125), out double steps, out double v);
-        Assert.Equal(2000, v);
-        Assert.Equal(250, steps, 1);
-        for (int i = 2; i <= 6; i++) d.SimStep(Ticks(T0Ms + i * 100));
+        d.SimStep(Ticks(T0Ms));                         // seeds the clock (no motion yet)
+
+        // First motion tick: still accelerating, so the live speed is below cruise and the move
+        // has only just begun — a faithful ramp, not an instant jump to full speed.
+        d.SimStep(Ticks(T0Ms + 100));
+        d.TryGetLivePositionAt(0, Ticks(T0Ms + 100), out double s1, out double v1);
+        Assert.InRange(v1, 1, 1999);
+        Assert.InRange(s1, 1, 999);
+
+        // A tick on, it has reached the cruise speed.
+        d.SimStep(Ticks(T0Ms + 200));
+        d.TryGetLivePositionAt(0, Ticks(T0Ms + 200), out _, out double v2);
+        Assert.Equal(2000, v2, 1);
+
+        // Runs to completion, landing exactly on the target and at rest (decelerated in).
+        for (int i = 3; i <= 10; i++) d.SimStep(Ticks(T0Ms + i * 100));
         Assert.False(d.IsMoving);
         Assert.Equal(1000, d.GetPosition(0));
+        d.TryGetLivePositionAt(0, Ticks(T0Ms + 1100), out _, out double vEnd);
+        Assert.Equal(0, vEnd);
     }
 
     [Fact]

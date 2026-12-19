@@ -107,7 +107,7 @@ public static class CellPackageValidator
         }
         if (cell["name"] is not null and not JsonValue) { message = "cell.json name must be a string"; return null; }
         if (cell["robot"] is not null and not JsonObject) { message = "cell.json robot must be an object or null"; return null; }
-        foreach (var list in new[] { "tools", "fixtures" })
+        foreach (var list in new[] { "tools", "fixtures", "parts" })
             if (cell[list] is not null and not JsonArray) { message = $"cell.json {list} must be an array"; return null; }
 
         foreach (var mesh in MeshPaths(cell))
@@ -312,6 +312,63 @@ public sealed class CellRepository
 
     // ── write ────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Creates a new empty package (just a <c>cell.json</c>: format/version, a slugified id derived from
+    /// <paramref name="name"/>, empty tools/fixtures/parts) so the in-app scene editor can start a cell
+    /// from scratch. The id is made unique; the display name is kept verbatim. No meshes — models are
+    /// added by editing (primitive shapes) or by re-uploading a package zip.
+    /// </summary>
+    public CellInstallResult CreateBlank(string? name)
+    {
+        lock (_lock)
+        {
+            string baseId = Slug(name);
+            string id = baseId;
+            for (int n = 2; (Directory.Exists(Folder(id)) || !CellPackageValidator.IsValidId(id)) && n < 10000; n++)
+                id = $"{baseId}-{n}";
+            if (!CellPackageValidator.IsValidId(id) || Directory.Exists(Folder(id)))
+                return CellInstallResult.Fail("badPackage", "Could not create a unique package id");
+
+            var cell = new JsonObject
+            {
+                ["format"]   = CellPackageValidator.Format,
+                ["version"]  = CellPackageValidator.Version,
+                ["id"]       = id,
+                ["name"]     = string.IsNullOrWhiteSpace(name) ? id : name!.Trim(),
+                ["tools"]    = new JsonArray(),
+                ["fixtures"] = new JsonArray(),
+                ["parts"]    = new JsonArray(),
+            };
+            try
+            {
+                Directory.CreateDirectory(Folder(id));
+                File.WriteAllText(CellFile(id), cell.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                File.SetLastWriteTimeUtc(CellFile(id), DateTime.UtcNow);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return CellInstallResult.Fail("badPackage", "Could not create the package: " + ex.Message);
+            }
+            Touch();
+            Console.WriteLine($"[Cells] Created '{id}'");
+            return new CellInstallResult(true, id, Summary(id), null, null);
+        }
+    }
+
+    /// <summary>A valid package id derived from a display name (lowercase, '-' separators), or "cell".</summary>
+    private static string Slug(string? name)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in (name ?? "").Trim().ToLowerInvariant())
+        {
+            if (c is >= 'a' and <= 'z' or >= '0' and <= '9') sb.Append(c);
+            else if (c is ' ' or '-' or '_') sb.Append('-');
+        }
+        string slug = Regex.Replace(sb.ToString(), "-+", "-").Trim('-');
+        if (slug.Length == 0 || slug[0] is not (>= 'a' and <= 'z' or >= '0' and <= '9')) slug = "cell" + (slug.Length > 0 ? "-" + slug : "");
+        return slug.Length > 64 ? slug[..64].TrimEnd('-') : slug;
+    }
+
     /// <summary>Removes a package (and clears the active id if it was active). False when unknown.</summary>
     public bool Delete(string id)
     {
@@ -325,6 +382,56 @@ public sealed class CellRepository
             Touch();
             Console.WriteLine($"[Cells] Deleted '{id}'");
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Overwrites a stored package's <c>cell.json</c> in place, keeping its mesh files on disk. Backs
+    /// the in-app scene editor, which persists placement/visibility/assignment edits without re-uploading
+    /// the GLB meshes. The new document is validated like an upload (format, version, id, and every
+    /// referenced mesh must already be in the package) and written atomically; a bad document leaves the
+    /// stored package untouched.
+    /// </summary>
+    public CellInstallResult SaveCell(string id, JsonObject cell)
+    {
+        lock (_lock)
+        {
+            if (!Exists(id)) return CellInstallResult.Fail("unknownCell", $"No cell package '{id}'");
+
+            if (CellPackageValidator.Str(cell, "format") != CellPackageValidator.Format)
+                return CellInstallResult.Fail("badPackage", $"cell.json format must be \"{CellPackageValidator.Format}\"");
+            if (cell["version"] is not JsonValue v || !v.TryGetValue(out double ver) || ver != CellPackageValidator.Version)
+                return CellInstallResult.Fail("badPackage", $"cell.json version must be {CellPackageValidator.Version}");
+            if (!string.Equals(CellPackageValidator.Str(cell, "id"), id, StringComparison.Ordinal))
+                return CellInstallResult.Fail("badPackage", "cell.json id must match the package id");
+            if (cell["name"] is not null and not JsonValue) return CellInstallResult.Fail("badPackage", "cell.json name must be a string");
+            if (cell["robot"] is not null and not JsonObject) return CellInstallResult.Fail("badPackage", "cell.json robot must be an object or null");
+            foreach (var list in new[] { "tools", "fixtures", "parts" })
+                if (cell[list] is not null and not JsonArray) return CellInstallResult.Fail("badPackage", $"cell.json {list} must be an array");
+
+            foreach (var mesh in CellPackageValidator.MeshPaths(cell))
+            {
+                if (!CellPackageValidator.IsSafeRelativePath(mesh) || FilePath(id, mesh) is null)
+                    return CellInstallResult.Fail("badPackage", $"Mesh '{mesh}' is referenced by cell.json but not in the package");
+            }
+
+            string dest = CellFile(id);
+            string tmp = dest + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(tmp, cell.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                File.SetLastWriteTimeUtc(tmp, DateTime.UtcNow);
+                File.Move(tmp, dest, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                return CellInstallResult.Fail("badPackage", "Could not save cell.json: " + ex.Message);
+            }
+
+            Touch();
+            Console.WriteLine($"[Cells] Updated cell.json for '{id}'");
+            return new CellInstallResult(true, id, Summary(id), null, null);
         }
     }
 

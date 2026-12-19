@@ -16,6 +16,14 @@ public class ToolRepository : NamedVectorRepository<Tool, ToolHistoryEntry>
     protected override ToolHistoryEntry CreateHistoryEntry(Tool item) =>
         new() { TimestampUnixMs = NowUnixMs(), Tool = item };
 
+    // Keep the tool's 3D model when its TCP is re-taught (a new pose must not wipe the model).
+    protected override void CarryForwardMetadata(Tool fresh, Tool prior)
+    {
+        base.CarryForwardMetadata(fresh, prior);
+        fresh.Model = prior.Model?.DeepClone();
+        fresh.Thumbnail = prior.Thumbnail;
+    }
+
     public Tool SaveTool(string name, Vector6 vector)                                                    => SaveItem(name, vector);
     public void EditTool(string name, System.Collections.Generic.Dictionary<string, object?> values)     => EditItem(name, values);
     public void DeleteTool(string name)                                                                  => DeleteItem(name);

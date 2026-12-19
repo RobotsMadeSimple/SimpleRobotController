@@ -22,6 +22,7 @@ namespace Controller.RobotControl.Hosting
             MapVision(app, robot);
             MapVectorFiles(app, vectorFileDir);
             app.MapCellEndpoints(robot);
+            app.MapToolAssetEndpoints(robot);
             app.MapBackupEndpoints(robot);
         }
 

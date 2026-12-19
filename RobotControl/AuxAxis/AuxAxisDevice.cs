@@ -102,8 +102,14 @@ namespace Controller.RobotControl.AuxAxis
         private readonly double[] _simVel       = new double[4]; // continuous signed steps/s now (0 = none)
         private readonly double[] _simVelTarget = new double[4]; // continuous signed target steps/s
         private readonly double[] _simAccel     = new double[4]; // ramp rate toward the target (steps/s²)
-        private readonly double[] _simRate      = new double[4]; // indexed move speed (steps/s; >0 = active)
+        private readonly double[] _simRate      = new double[4]; // indexed move cruise speed (steps/s; >0 = active)
         private readonly long[]   _simTarget    = new long[4];   // indexed move target (valid when _simRate>0)
+        // Indexed-move trapezoidal profile (offline): the current ramped speed and the accel / decel
+        // rates, so a simulated M move accelerates, cruises and decelerates like the Arduino firmware
+        // instead of jumping to full speed. _simMoveVel is the live speed used for extrapolation too.
+        private readonly double[] _simMoveVel   = new double[4]; // current speed along an indexed move (steps/s)
+        private readonly double[] _simMoveAccel = new double[4]; // accel ramp of the indexed move (steps/s²)
+        private readonly double[] _simMoveDecel = new double[4]; // decel ramp of the indexed move (steps/s²)
         private readonly Timer?   _simTimer;
         private long _simLastTicks;
         private const int SimTickMs = 50;
@@ -192,7 +198,7 @@ namespace Controller.RobotControl.AuxAxis
             // counters restart at 0: re-sync the offset from the first POS it sends.
             lock (_lock)
             {
-                for (int i = 0; i < 4; i++) { _simVel[i] = 0; _simVelTarget[i] = 0; _simRate[i] = 0; }
+                for (int i = 0; i < 4; i++) { _simVel[i] = 0; _simVelTarget[i] = 0; _simRate[i] = 0; _simMoveVel[i] = 0; }
                 ResetLiveSync();
             }
             Interlocked.Exchange(ref _inflightCount, 0);
@@ -463,9 +469,9 @@ namespace Controller.RobotControl.AuxAxis
                 if (_simRate[axis] > 0)
                 {
                     double dir = Math.Sign(_simTarget[axis] - _simPos[axis]);
-                    double p   = _simPos[axis] + dir * _simRate[axis] * dt;
+                    double p   = _simPos[axis] + dir * _simMoveVel[axis] * dt;
                     if ((dir > 0 && p > _simTarget[axis]) || (dir < 0 && p < _simTarget[axis])) p = _simTarget[axis];
-                    stepsPerSec = dir * _simRate[axis];
+                    stepsPerSec = dir * _simMoveVel[axis];
                     steps       = ClampPosD(axis, p);
                 }
                 else if (_simVel[axis] != 0 || _simVelTarget[axis] != 0)
@@ -518,9 +524,12 @@ namespace Controller.RobotControl.AuxAxis
                 if ((uint)axis >= 4) return;
                 lock (_lock)
                 {
-                    _simPos[axis]    = _position[axis];
-                    _simTarget[axis] = _position[axis] + signedSteps;
-                    _simRate[axis]   = Math.Max(1, velocityHz);
+                    _simPos[axis]       = _position[axis];
+                    _simTarget[axis]    = _position[axis] + signedSteps;
+                    _simRate[axis]      = Math.Max(1, velocityHz);     // cruise speed
+                    _simMoveVel[axis]   = 0;                            // starts from rest, ramps up
+                    _simMoveAccel[axis] = Math.Max(1, accelHz);
+                    _simMoveDecel[axis] = Math.Max(1, decelHz);
                     _simVel[axis]    = 0;
                     _simVelTarget[axis] = 0;
                 }
@@ -618,7 +627,7 @@ namespace Controller.RobotControl.AuxAxis
                 Interlocked.Exchange(ref _inflightCount, 0);
                 _commandQueue.Enqueue("X");
                 foreach (var q in _pendingMoves) q.Clear();
-                for (int i = 0; i < 4; i++) { _simVel[i] = 0; _simVelTarget[i] = 0; _simRate[i] = 0; }
+                for (int i = 0; i < 4; i++) { _simVel[i] = 0; _simVelTarget[i] = 0; _simRate[i] = 0; _simMoveVel[i] = 0; }
             }
         }
 
@@ -694,7 +703,8 @@ namespace Controller.RobotControl.AuxAxis
         {
             if (_simRate[axis] > 0)
             {
-                _simRate[axis] = 0;
+                _simRate[axis]    = 0;
+                _simMoveVel[axis] = 0;
                 if (Interlocked.Decrement(ref _inflightCount) < 0)
                     Interlocked.Increment(ref _inflightCount);
             }
@@ -716,22 +726,37 @@ namespace Controller.RobotControl.AuxAxis
 
                 for (int axis = 0; axis < 4; axis++)
                 {
-                    if (_simRate[axis] > 0) // indexed move toward a target
+                    if (_simRate[axis] > 0) // indexed move toward a target (trapezoidal accel/cruise/decel)
                     {
-                        double dir = Math.Sign(_simTarget[axis] - _simPos[axis]);
-                        if (dir == 0)
+                        double dir       = Math.Sign(_simTarget[axis] - _simPos[axis]);
+                        double remaining = Math.Abs(_simTarget[axis] - _simPos[axis]);
+                        if (dir == 0 || remaining < 1e-6)
                         {
-                            _simRate[axis] = 0;
+                            _simPos[axis]     = _simTarget[axis];
+                            _simRate[axis]    = 0;
+                            _simMoveVel[axis] = 0;
                             (completed ??= new()).Add(axis);
+                            _position[axis] = ClampPos(axis, (long)Math.Round(_simPos[axis]));
                             continue;
                         }
-                        _simPos[axis] += dir * _simRate[axis] * dt;
-                        if ((dir > 0 && _simPos[axis] >= _simTarget[axis]) ||
-                            (dir < 0 && _simPos[axis] <= _simTarget[axis]))
+                        // Ramp the speed like the firmware: decelerate (exactly, to land on the target)
+                        // once within braking distance, otherwise accelerate toward the cruise speed.
+                        double decel    = _simMoveDecel[axis];
+                        double stopDist = _simMoveVel[axis] * _simMoveVel[axis] / (2 * decel);
+                        _simMoveVel[axis] = remaining <= stopDist
+                            ? Math.Sqrt(2 * decel * remaining)
+                            : Math.Min(_simRate[axis], _simMoveVel[axis] + _simMoveAccel[axis] * dt);
+                        double advance = _simMoveVel[axis] * dt;
+                        if (advance >= remaining)
                         {
-                            _simPos[axis]  = _simTarget[axis];
-                            _simRate[axis] = 0;
+                            _simPos[axis]     = _simTarget[axis];
+                            _simRate[axis]    = 0;
+                            _simMoveVel[axis] = 0;
                             (completed ??= new()).Add(axis);
+                        }
+                        else
+                        {
+                            _simPos[axis] += dir * advance;
                         }
                         _position[axis] = ClampPos(axis, (long)Math.Round(_simPos[axis]));
                     }

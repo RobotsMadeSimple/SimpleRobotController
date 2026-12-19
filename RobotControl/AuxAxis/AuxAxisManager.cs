@@ -168,7 +168,12 @@ namespace Controller.RobotControl.AuxAxis
                         AxisIndex       = a.AxisIndex,
                         Name            = a.Name,
                         Active          = device.IsMoving,
-                        Position        = device.GetPosition(a.AxisIndex),
+                        // The live position extrapolated to now (board counters when connected, else the
+                        // offline sim / dead reckoning), rounded to steps — so the UI's position and
+                        // gripper slider track a move as it happens instead of lagging a tick behind.
+                        Position        = device.TryGetLivePosition(a.AxisIndex, out double livePos, out _)
+                                              ? (long)System.Math.Round(livePos)
+                                              : device.GetPosition(a.AxisIndex),
                         StepsPerRev     = a.StepsPerRev,
                         InvertDirection = a.InvertDirection,
                         AxisType        = a.AxisType,

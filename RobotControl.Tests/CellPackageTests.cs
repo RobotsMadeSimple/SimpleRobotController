@@ -246,6 +246,97 @@ public class CellPackageTests : IDisposable
         Assert.Empty(Send("GetCells").GetProperty("cells").EnumerateArray());
     }
 
+    // ── save cell.json in place (scene editor) ───────────────────────────────
+
+    [Fact]
+    public void SaveCellUpdatesStoredCellJsonAndBumpsLastUpdated()
+    {
+        var repo = Repo();
+        Assert.True(repo.Install(GoodPackage(), false).Ok);
+        long t0 = repo.LastUpdatedUnixMs;
+
+        var cell = repo.Get("test-cell")!;
+        cell["name"] = "Renamed cell";
+        var r = repo.SaveCell("test-cell", cell);
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal("Renamed cell", r.Cell!.Name);
+
+        Assert.Equal("Renamed cell", repo.Get("test-cell")!["name"]!.GetValue<string>());
+        Assert.Equal("Renamed cell", repo.Summary("test-cell")!.Name);
+        Assert.True(repo.LastUpdatedUnixMs > t0);
+        // The mesh file is left on disk.
+        Assert.True(File.Exists(Path.Combine(_dir, "cells", "test-cell", "meshes", "board.glb")));
+    }
+
+    [Fact]
+    public void SaveCellWithMeshNotInPackageFails()
+    {
+        var repo = Repo();
+        Assert.True(repo.Install(GoodPackage(), false).Ok);
+
+        var cell = JsonNode.Parse(CellJson(mesh: "meshes/missing.glb"))!.AsObject();
+        var r = repo.SaveCell("test-cell", cell);
+        Assert.False(r.Ok);
+        Assert.Equal("badPackage", r.Error);
+        Assert.Contains("meshes/missing.glb", r.Message);
+        // Stored cell.json is unchanged (still references the real mesh).
+        Assert.NotNull(repo.FilePath("test-cell", "meshes/board.glb"));
+    }
+
+    [Fact]
+    public void SaveCellWithMismatchedIdFails()
+    {
+        var repo = Repo();
+        Assert.True(repo.Install(GoodPackage(), false).Ok);
+
+        var cell = JsonNode.Parse(CellJson(id: "other-cell", mesh: null))!.AsObject();
+        var r = repo.SaveCell("test-cell", cell);
+        Assert.False(r.Ok);
+        Assert.Equal("badPackage", r.Error);
+    }
+
+    [Fact]
+    public void SaveCellOnUnknownIdFails()
+    {
+        var repo = Repo();
+        var cell = JsonNode.Parse(CellJson(mesh: null))!.AsObject();
+        var r = repo.SaveCell("test-cell", cell);
+        Assert.False(r.Ok);
+        Assert.Equal("unknownCell", r.Error);
+    }
+
+    [Fact]
+    public void UpdateCellCommandSavesAndValidates()
+    {
+        var repo = Repo();
+        Assert.True(repo.Install(GoodPackage(), false).Ok);
+        var d = new CommandDispatcher();
+        new CellCommands(repo).Register(d);
+
+        JsonElement Send(string command, object? parameters = null)
+        {
+            Assert.True(d.TryGet(command, out var h));
+            var msg = new CommandMessage { Type = "Command", Id = "t", Command = command,
+                Params = parameters is null ? null : JsonSerializer.SerializeToElement(parameters) };
+            return JsonSerializer.SerializeToElement(h(msg).GetAwaiter().GetResult());
+        }
+
+        var renamed = JsonNode.Parse(CellJson())!.AsObject();
+        renamed["name"] = "Via command";
+        var okEl = Send("UpdateCell", new { id = "test-cell", cell = renamed });
+        Assert.True(okEl.GetProperty("ok").GetBoolean());
+        Assert.Equal("Via command", okEl.GetProperty("cell").GetProperty("name").GetString());
+        Assert.Equal("Via command", repo.Get("test-cell")!["name"]!.GetValue<string>());
+
+        // Missing id.
+        Assert.Equal("badParams", Send("UpdateCell", new { cell = renamed }).GetProperty("error").GetString());
+        // cell not an object.
+        Assert.Equal("badParams", Send("UpdateCell", new { id = "test-cell", cell = "nope" }).GetProperty("error").GetString());
+        // Bad package (mesh missing).
+        var badMesh = JsonNode.Parse(CellJson(mesh: "meshes/missing.glb"))!.AsObject();
+        Assert.Equal("badPackage", Send("UpdateCell", new { id = "test-cell", cell = badMesh }).GetProperty("error").GetString());
+    }
+
     // ── resolve + built-in robot ─────────────────────────────────────────────
 
     [Fact]

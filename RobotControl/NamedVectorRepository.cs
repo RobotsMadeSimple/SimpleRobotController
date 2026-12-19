@@ -149,9 +149,9 @@ public abstract class NamedVectorRepository<TItem, TEntry>
             EnsureIdentity(item, prior);
 
             // Re-teaching replaces the pose but keeps metadata: carry the prior
-            // description forward so changing a point's position never wipes the
-            // note describing what it's for.
-            if (prior != null) item.Description = prior.Description;
+            // description (and any subclass metadata, e.g. a Tool's 3D model) forward
+            // so changing a point's position never wipes the note describing what it's for.
+            if (prior != null) CarryForwardMetadata(item, prior);
 
             _items[item.Name!] = item;
             AppendHistory(item);
@@ -269,6 +269,16 @@ public abstract class NamedVectorRepository<TItem, TEntry>
 
     // ── Reflection apply ─────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Carry metadata forward when an item is re-taught (a new pose replaces the old): the base
+    /// preserves the Description so a re-teach never wipes the note. Subclasses override to preserve
+    /// their own metadata too (e.g. ToolRepository keeps the Tool's 3D model). Always call base.
+    /// </summary>
+    protected virtual void CarryForwardMetadata(TItem fresh, TItem prior)
+    {
+        fresh.Description = prior.Description;
+    }
+
     protected void ApplyValues(TItem item, Dictionary<string, object?> values)
     {
         // Include properties inherited from Vector6
@@ -290,6 +300,21 @@ public abstract class NamedVectorRepository<TItem, TEntry>
 
             // Unwrap nullable types before converting
             var targetType = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+
+            // Schemaless JSON members (e.g. a Tool's 3D model) aren't IConvertible — assign the
+            // JsonNode straight through (parsing a JsonElement / string if that's what arrived).
+            if (typeof(System.Text.Json.Nodes.JsonNode).IsAssignableFrom(targetType))
+            {
+                prop.SetValue(item, kvp.Value switch
+                {
+                    System.Text.Json.Nodes.JsonNode node => node.DeepClone(),
+                    JsonElement el                        => System.Text.Json.Nodes.JsonNode.Parse(el.GetRawText()),
+                    string s                              => System.Text.Json.Nodes.JsonNode.Parse(s),
+                    _                                     => null,
+                });
+                continue;
+            }
+
             var converted  = Convert.ChangeType(kvp.Value, targetType);
             prop.SetValue(item, converted);
         }

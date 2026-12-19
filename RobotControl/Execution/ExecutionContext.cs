@@ -72,6 +72,7 @@ namespace Controller.RobotControl.Execution
                 Plugins      = () => controller.PluginManager,
                 Alarms       = () => controller.Alarms,
                 ProgramId    = () => Program?.Id,
+                MoveTargetName = DescribeMoveTarget,
             };
             Motion            = new MotionDispatcher(controller);
             LivePosition      = controller.GetCurrentPosition;
@@ -456,6 +457,17 @@ namespace Controller.RobotControl.Execution
             return MoveTargetResolver.TryResolve(step, TargetSources, Vars, local, LivePosition,
                                                  out target, out error, currentPos);
         }
+
+        /// <summary>
+        /// The monitor's POINT label for a move step. A grid cell or stack slot is named with the live
+        /// index (the index expression is run through the same evaluator the move uses, so a loop-driven
+        /// target reads the real cell), a points-variable element as <c>$name[i]</c>, and a named point by
+        /// its name. Null for a relative move so <see cref="ProgressReporter.StepStarted"/> keeps "".
+        /// Never throws: a bad index expression falls back to the step's literal — the move itself will
+        /// surface that error when it resolves, not this label.
+        /// </summary>
+        private string? DescribeMoveTarget(ProgramStep step) =>
+            MoveTargetResolver.DescribeTarget(step, TargetSources, Vars);
 
         // ── Conveyor tracking ─────────────────────────────────────────────────
 

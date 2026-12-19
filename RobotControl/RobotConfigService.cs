@@ -9,6 +9,12 @@ namespace Controller.RobotControl
         [JsonPropertyName("robotType")]
         public string RobotType { get; set; } = "ASTRO";
 
+        /// <summary>Motor driver board: "STB4100" (default) or "SerialStepper" (an Arduino-class
+        /// board — Anet V1.5, Uno + CNC Shield — running SimpleArduino's StepStreamDriver).
+        /// Read when the controller starts; a change needs a controller restart.</summary>
+        [JsonPropertyName("motionDriver")]
+        public string MotionDriver { get; set; } = "STB4100";
+
         /// <summary>Speed used for all axes during the fast homing approach (mm/s or deg/s).</summary>
         [JsonPropertyName("homingSpeed")]
         public double HomingSpeed { get; set; } = 20;

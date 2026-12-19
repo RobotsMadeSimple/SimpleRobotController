@@ -275,6 +275,49 @@ namespace Controller.RobotControl.Execution
             return true;
         }
 
+        /// <summary>
+        /// A human label for a move step's target, for the monitor's POINT readout: a named point's
+        /// name, a grid cell / stack slot named with its <em>live</em> index (the index expression run
+        /// through the same evaluator the move uses, so a loop-driven target reads the real cell), or a
+        /// points-variable element as <c>$name[i]</c>. Null for a relative move (no target). Never throws:
+        /// a bad index expression falls back to the step's literal — the move itself surfaces that error.
+        /// Grid/stack names are generic (whatever the grid/stack is called) — no project-specific text.
+        /// </summary>
+        public static string? DescribeTarget(ProgramStep step, in MoveTargetSources src, VariableScope vars)
+        {
+            var ev = vars.Eval;
+            int Idx(string key, double? literal)
+            {
+                try { return (int)Math.Round(ev.EvalField(step, key, literal ?? 0)); }
+                catch { return (int)Math.Round(literal ?? 0); }
+            }
+
+            if (step.GridPoint is { } gp)
+            {
+                var name = src.Grids.Get(gp.GridId)?.Name;
+                if (string.IsNullOrEmpty(name)) name = "Grid";
+                return gp.UseGridIndex
+                    ? $"{name} · index {Idx("gridGridIndex", gp.GridIndex)}"
+                    : $"{name} · row {Idx("gridRowIndex", gp.RowIndex)}, col {Idx("gridColIndex", gp.ColIndex)}";
+            }
+
+            if (step.StackPoint is { } sp)
+            {
+                var name = src.Stacks.Get(sp.StackId)?.Name;
+                if (string.IsNullOrEmpty(name)) name = "Stack";
+                return $"{name} · index {Idx("stackIndex", sp.Index)}";
+            }
+
+            if (!string.IsNullOrEmpty(step.VarPointName))
+                return $"${step.VarPointName}[{step.VarPointIndex ?? "0"}]";
+
+            // Named point: prefer the live name of the id (a rename still reads right), else the cached
+            // name; null for a relative move so the reporter keeps "".
+            if (!string.IsNullOrEmpty(step.PointId) && src.PointReader.GetById(step.PointId) is { } p)
+                return p.Name;
+            return string.IsNullOrEmpty(step.PointName) ? null : step.PointName;
+        }
+
         /// <summary>A grid cell: row/column offsets rotated about the base point's Z axis.</summary>
         internal static Point GridCell(Grid grid, Point basePoint, int row, int col)
         {

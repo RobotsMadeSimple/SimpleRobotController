@@ -44,6 +44,11 @@ namespace Controller.RobotControl.Execution
         public Func<global::Controller.RobotControl.Alarms.AlarmHistory?>? Alarms { get; init; }
         public Func<string?>? ProgramId { get; init; }
 
+        /// <summary>Resolves a move step's target into the monitor's POINT label: a named point's name,
+        /// or a grid cell / stack slot named with its live (expression-resolved) index. Null for a
+        /// relative move. When unset, <see cref="StepStarted"/> falls back to the step's point name.</summary>
+        public Func<ProgramStep, string?>? MoveTargetName { get; init; }
+
         // ── Plugin events ─────────────────────────────────────────────────────
 
         /// <summary>The manager when some connected plugin subscribes to <paramref name="name"/>, else null —
@@ -162,7 +167,10 @@ namespace Controller.RobotControl.Execution
                 StepDescription      = desc,
                 WarningDescription   = string.IsNullOrEmpty(step.StatusWarning) ? null : step.StatusWarning,
                 ErrorDescription     = string.IsNullOrEmpty(step.StatusError)   ? null : step.StatusError,
-                CurrentPointName     = isMove ? (step.PointName ?? "") : null,
+                // Named point → its name; grid/stack → "<name> · <index>"; a relative move → "".
+                // MoveTargetName resolves the live index (it ran the same evaluator the move will),
+                // so a grid/stack target driven by a loop counter reads the real cell, not a literal.
+                CurrentPointName     = isMove ? (MoveTargetName?.Invoke(step) ?? step.PointName ?? "") : null,
                 CurrentOffsetX       = Off("offsetX",       step.OffsetX),
                 CurrentOffsetY       = Off("offsetY",       step.OffsetY),
                 CurrentOffsetZ       = Off("offsetZ",       step.OffsetZ),

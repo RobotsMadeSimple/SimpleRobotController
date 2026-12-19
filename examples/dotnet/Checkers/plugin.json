@@ -1,8 +1,8 @@
 ﻿{
   "id": "checkers",
   "name": "Checkers Opponent",
-  "version": "1.3.1",
-  "description": "An American-checkers opponent hosted by the controller. Computes the robot's move with an alpha-beta search; no external server. Works in 0..31 square indices â€” the program maps a square to a physical point.",
+  "version": "1.4.0",
+  "description": "An American-checkers opponent hosted by the controller. Computes the robot's move with an alpha-beta search; no external server. Works in 0..31 square indices — the program maps a square to a physical point.",
   "author": "SimpleRobot",
   "protocolVersion": 1,
 
@@ -43,16 +43,95 @@
       "timeoutMs": 0
     },
     {
-      "id": "setBoard",
-      "label": "Set board",
-      "description": "Replace the tracked board with an observed one. Either 32-boolean lists indexed by dark-square number, or a camera reading (White/Black cells from RunVision, read as men; these win when given).",
+      "id": "placePiece",
+      "label": "Place checker",
+      "description": "Put a checker of a colour on a square, overwriting whatever is there. Edits the board directly — no rules check, no turn change.",
       "params": [
-        { "key": "white",       "label": "White men",            "type": "list" },
-        { "key": "black",       "label": "Black men",            "type": "list" },
-        { "key": "whiteKings",  "label": "White kings",          "type": "list" },
-        { "key": "blackKings",  "label": "Black kings",          "type": "list" },
-        { "key": "whiteCells",  "label": "White cells (vision)", "type": "list" },
-        { "key": "blackCells",  "label": "Black cells (vision)", "type": "list" },
+        { "key": "square", "label": "Square (0-31)", "type": "number", "required": true },
+        { "key": "color",  "label": "Colour",        "type": "enum", "default": "black", "options": ["black", "white"] },
+        { "key": "king",   "label": "King it",       "type": "boolean", "default": false }
+      ],
+      "outputs": [
+        { "key": "ok",       "label": "Placed",              "type": "boolean" },
+        { "key": "occupied", "label": "Square was occupied", "type": "boolean" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "movePiece",
+      "label": "Move checker",
+      "description": "Move the checker on one square to another, keeping its colour and king. Edits the board directly — no rules check, no turn change.",
+      "params": [
+        { "key": "from", "label": "From square (0-31)", "type": "number", "required": true },
+        { "key": "to",   "label": "To square (0-31)",   "type": "number", "required": true }
+      ],
+      "outputs": [
+        { "key": "moved", "label": "A piece moved", "type": "boolean" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "kingPiece",
+      "label": "King checker",
+      "description": "Crown the checker on a square (make it a king).",
+      "params": [
+        { "key": "square", "label": "Square (0-31)", "type": "number", "required": true }
+      ],
+      "outputs": [
+        { "key": "kinged", "label": "A piece was crowned", "type": "boolean" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "removePiece",
+      "label": "Remove checker",
+      "description": "Take the checker off a square.",
+      "params": [
+        { "key": "square", "label": "Square (0-31)", "type": "number", "required": true }
+      ],
+      "outputs": [
+        { "key": "removed", "label": "A piece was there", "type": "boolean" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "clearBoard",
+      "label": "Clear board",
+      "description": "Take every checker off the board.",
+      "params": [],
+      "outputs": [
+        { "key": "cleared", "label": "Done", "type": "boolean" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "setBoard",
+      "label": "Set board (lists)",
+      "description": "Load a known position: replace the whole tracked board with 32-boolean lists indexed by dark-square number.",
+      "params": [
+        { "key": "white",      "label": "White men",    "type": "list" },
+        { "key": "black",      "label": "Black men",    "type": "list" },
+        { "key": "whiteKings", "label": "White kings",  "type": "list" },
+        { "key": "blackKings", "label": "Black kings",  "type": "list" },
+        { "key": "turn",       "label": "Side to move", "type": "enum", "default": "black", "options": ["black", "white"] }
+      ],
+      "outputs": [
+        { "key": "legal",      "label": "Side has a move", "type": "boolean" },
+        { "key": "whiteCount", "label": "White pieces",    "type": "number" },
+        { "key": "blackCount", "label": "Black pieces",    "type": "number" },
+        { "key": "turn",       "label": "Side to move",    "type": "number" },
+        { "key": "gameOver",   "label": "Game over",       "type": "boolean" },
+        { "key": "winner",     "label": "Winner",          "type": "string" }
+      ],
+      "timeoutMs": 0
+    },
+    {
+      "id": "readBoard",
+      "label": "Read board (camera)",
+      "description": "Load what the camera sees as the board (RunVision White/Black cells, read as men). Holds the reading back while a hand is over the board.",
+      "params": [
+        { "key": "whiteCells",  "label": "White cells (vision)", "type": "list", "required": true },
+        { "key": "blackCells",  "label": "Black cells (vision)", "type": "list", "required": true },
         { "key": "minCoverage", "label": "Min cell value (0 = the tool's pass/fail)", "type": "number", "default": 0 },
         { "key": "orientation", "label": "Camera grid",          "type": "enum", "default": "normal", "options": ["normal", "rotated90", "rotated180", "rotated270"] },
         { "key": "bothMeans",   "label": "Cell read as both",    "type": "enum", "default": "white", "options": ["white", "black", "neither"] },
@@ -61,16 +140,12 @@
         { "key": "maxStrayCells", "label": "Extra light squares seen before it's a hand (-1 = off)", "type": "number", "default": -1 }
       ],
       "outputs": [
-        { "key": "legal",       "label": "Side has a move", "type": "boolean" },
-        { "key": "whiteCount",  "label": "White pieces",    "type": "number" },
-        { "key": "blackCount",  "label": "Black pieces",    "type": "number" },
-        { "key": "turn",        "label": "Side to move",    "type": "number" },
-        { "key": "gameOver",    "label": "Game over",       "type": "boolean" },
-        { "key": "winner",      "label": "Winner",          "type": "string" },
-        { "key": "applied",     "label": "Loaded this read", "type": "boolean" },
+        { "key": "applied",     "label": "Loaded this read",         "type": "boolean" },
         { "key": "blocked",     "label": "Something over the board", "type": "boolean" },
-        { "key": "strayCells",  "label": "Light squares seen", "type": "number" },
-        { "key": "steadyReads", "label": "Reads in a row that agree", "type": "number" }
+        { "key": "strayCells",  "label": "Light squares seen",       "type": "number" },
+        { "key": "steadyReads", "label": "Reads in a row that agree", "type": "number" },
+        { "key": "whiteCount",  "label": "White pieces",             "type": "number" },
+        { "key": "blackCount",  "label": "Black pieces",             "type": "number" }
       ],
       "timeoutMs": 0
     },
