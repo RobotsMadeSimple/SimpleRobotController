@@ -40,7 +40,7 @@ Once the install completes, check that the controller is running:
 sudo systemctl status robot-controller
 ```
 
-You should see `active (running)` in the output. The controller is now listening on port `9000`.
+You should see `active (running)` in the output. The controller is now listening on port `9000`. To use a different port, set `"port"` in `robot-config.json` (in the install folder) and restart the service.
 
 ---
 
@@ -128,4 +128,4 @@ sudo systemctl daemon-reload
 
 ## Connecting
 
-Once running, open the [SimpleRobotApp](https://github.com/RobotsMadeSimple/SimpleRobotApp) on your phone or computer. It will automatically discover the controller on your local network. If discovery fails, enter the robot's IP address manually and connect on port `9000`.
+Once running, open the [SimpleRobotApp](https://github.com/RobotsMadeSimple/SimpleRobotApp) on your phone or computer. It will automatically discover the controller on your local network. If discovery fails, enter the robot's IP address manually. Add the port (for example `192.168.1.50:9100`) if you changed it from the default `9000`.

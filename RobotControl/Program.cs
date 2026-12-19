@@ -10,12 +10,13 @@ class Program
     static void Main(string[] args)
     {
         // ── CLI args: --port <n>  --data <dir> ────────────────────────────────
-        int    port    = 9000;
+        // The port comes from "port" in robot-config.json (default 9000); --port overrides it.
+        int?   cliPort = null;
         string dataDir = AppContext.BaseDirectory;
 
         for (int i = 0; i < args.Length - 1; i++)
         {
-            if (args[i] == "--port" && int.TryParse(args[i + 1], out int p)) port = p;
+            if (args[i] == "--port" && int.TryParse(args[i + 1], out int p)) cliPort = p;
             if (args[i] == "--data") dataDir = Path.GetFullPath(args[i + 1]);
         }
 
@@ -25,7 +26,7 @@ class Program
         Directory.SetCurrentDirectory(dataDir);
 
         Console.WriteLine($"[Boot] Simple Robot Controller {RobotController.Version}");
-        Console.WriteLine($"[Boot] Port: {port}  Data: {dataDir}");
+        Console.WriteLine($"[Boot] Data: {dataDir}");
         Console.WriteLine($"[Boot] OS: {RuntimeInformation.OSDescription}");
         Console.WriteLine($"[Boot] Runtime: {RuntimeInformation.FrameworkDescription}");
 
@@ -37,6 +38,8 @@ class Program
         // ── Controller ────────────────────────────────────────────────────────
         var identity = RobotIdentityService.Load();
         var config   = RobotConfigService.Load();
+        int port     = RobotConfigService.ResolvePort(cliPort, config);
+        Console.WriteLine($"[Boot] Port: {port}{(cliPort == port ? " (--port)" : "")}");
 
         var robot = new RobotController();
         robot.SetIdentity(identity);

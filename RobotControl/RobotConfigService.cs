@@ -73,6 +73,15 @@ namespace Controller.RobotControl
         [JsonPropertyName("m4Direction")]
         public int M4Direction { get; set; } = -1;
 
+        // ── Network ───────────────────────────────────────────────────────────
+
+        /// <summary>Port the controller listens on (WebSocket + HTTP). A <c>--port</c> argument
+        /// overrides it. Requires a restart to take effect.</summary>
+        [JsonPropertyName("port")]
+        public int Port { get; set; } = DefaultPort;
+
+        public const int DefaultPort = 9000;
+
         // ── Network discovery ─────────────────────────────────────────────────
 
         /// <summary>Advertise this robot on the network via mDNS. Requires a restart to take effect.</summary>
@@ -283,6 +292,9 @@ namespace Controller.RobotControl
             if (config != null)
             {
                 Console.WriteLine("[Config] Loaded robot-config.json");
+                // A file from before a setting existed (e.g. "port") gets it written in, so every
+                // setting is there to edit.
+                if (!FileHasSetting("port")) Save(config);
                 return config;
             }
 
@@ -290,6 +302,23 @@ namespace Controller.RobotControl
             Save(defaults);
             Console.WriteLine("[Config] Created robot-config.json with default values.");
             return defaults;
+        }
+
+        private static bool FileHasSetting(string name)
+        {
+            try { return System.IO.File.ReadAllText(ConfigFilePath).Contains($"\"{name}\""); }
+            catch { return true; }   // unreadable: leave the file alone
+        }
+
+        /// <summary>The port to listen on: a valid <c>--port</c> argument wins, then the config's
+        /// <c>port</c>, then 9000.</summary>
+        public static int ResolvePort(int? cliPort, RobotConfig config)
+        {
+            static bool Valid(int p) => p is > 0 and <= 65535;
+            if (cliPort is { } c && Valid(c)) return c;
+            if (Valid(config.Port)) return config.Port;
+            Console.WriteLine($"[Config] port {config.Port} in robot-config.json is not a valid port, using {RobotConfig.DefaultPort}");
+            return RobotConfig.DefaultPort;
         }
 
         public static void Save(RobotConfig config)
