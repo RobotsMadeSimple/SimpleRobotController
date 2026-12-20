@@ -100,8 +100,19 @@ Environment switches: `STB_SLICE=0` (old sending), `STB_LEAD_MS` (40), `STB_SLIC
 `STB_TRACE=1` (timing lines every 2 s), `STB_TIMER=0` (Windows timer fix off). `STB_DRYRUN` and
 `STB_TEST_STOP_*` are bench-test hooks.
 
-Tested on Windows on the real ASTRO: homing, jogs, MoveJ, MoveL up to 1000 mm/s / 1500 mm/s2.
-Not yet tested: Linux, program runs, blended paths, conveyor tracking, the CNC robot type.
+Tested on the real ASTRO, on Windows and on the Linux box (19 Dec 2026): homing, jogs, MoveJ arcs, MoveL
+including a 727 mm line that reaches 1000 mm/s at 1500 mm/s2, radial strokes to 624 mm/s, trapezoid and
+S-curve profiles, and a program of blended MoveL corners and blended JumpL moves. Across all of it: no
+skipped slices, packet-to-packet change of 13 steps or less, board idle 40-121 ms after the last packet.
+
+Known issue: a blended JumpL at 1000 mm/s / 1500 mm/s2 (trapezoid) produced vertical packets of 124, 155,
+194 steps and then 116. The planner steps the vertical velocity where a blended jump hands over between
+legs, and with no hard cap the 25%-per-slice limiter overshoots while catching up (194 steps per slice is
+about 1450 mm/s). At 150 and 500 mm/s the same program was clean. Until the handover is fixed, keep blended
+jumps at moderate speed, or set `STB_SLICE_MAXSTEPS`.
+
+Not yet tested: vertical moves at high speed, joint 4, conveyor tracking, the CNC robot type, the ASTRO
+Mini and the serial step board driver (which does not use this code).
 
 ## History
 
