@@ -5,6 +5,10 @@ five times (PRs #110–#114). It was restored to the known-good PR #100 shape in
 PR #115 (`d4dda23`), which fixed it on hardware. Read this before touching any
 of the three loops below.**
 
+**Update, 19 Dec 2026:** the motion loop is no longer unthrottled. It now sleeps
+1 ms per pass — see "Motion loop pacing" below for why and for the homing
+measurements that justified it. The two STB loops are unchanged.
+
 ## The three loops that must stay as they are
 
 There are three independent `while(true)` loops involved in driving the motors
@@ -13,7 +17,7 @@ isolation is what caused every regression.
 
 | Loop | File / method | Cadence that works |
 |------|---------------|--------------------|
-| Motion loop | `RobotController.ControlLoop` | **Unthrottled** — no gate, no `Sleep`, no `SpinWait` |
+| Motion loop | `RobotController.MotionLoop` | One `Thread.Sleep(1)` per pass (was unthrottled until Dec 2026) |
 | STB command (write) loop | `STB4100.ControlLoop` | Gated **5 ms** moving / **20 ms** idle, `Sleep(1)` between |
 | STB status (read) loop | `STB4100.StatusLoop` | `GetStatus()` on a **≥20 ms** gate, `Sleep(15)` between |
 
@@ -25,7 +29,7 @@ Plus:
 - The jog-stop handshake in `STB4100.Loop()` is the **original** three-state
   machine with **no** "cancel stop when motion resumes" guard.
 
-## Why the motion loop is unthrottled
+## Why the motion loop was unthrottled (history)
 
 At the PR #100 era, `RobotController.Loop()` contained its *own* `while(true)`
 and never returned. The 4 ms `nextTick` gate that used to sit in `ControlLoop`
@@ -35,8 +39,54 @@ checks, ran flat out. That is the configuration that homes reliably.
 The current code keeps the modern single-pass `Loop()` (the test suite depends
 on it) and a tick-level `try/catch`, but runs it **unthrottled** to reproduce
 that same effective behaviour. `RunHoming` reacts to a sensor input on the
-tick it sees it, so any latency added here becomes overshoot distance. Do not
-add a gate, `Sleep`, or `SpinWait` back into this loop.
+tick it sees it, so any latency added here becomes overshoot distance.
+
+## Motion loop pacing (Dec 2026)
+
+The unthrottled loop had two costs, both measured on the Windows laptop
+(Celeron N4100, 4 cores):
+
+- It used 100% of one core at all times, including with the robot idle. When
+  anything else loaded the machine (a Windows Update install took 56% of it), the
+  STB write loop was starved: writes of 20–60 ms, the board queue ran dry, and
+  the sender surged to catch up.
+- While moving it ran about 700,000 passes a second, and each pass allocates
+  small objects (kinematics vectors, joint-limit windows). That was about 140 MB
+  a second and about 27 gen0 collections a second, each pausing every thread —
+  the main source of late packets.
+
+The loop now does one `Thread.Sleep(1)` at the end of every pass, moving or
+idle. The STB sender only takes one target every 5 ms and the board only reports
+its inputs every 48 ms, so about 1 kHz loses nothing.
+
+| | Unthrottled | Paced |
+|---|---|---|
+| Controller CPU, idle | 100% of a core | 12–15% |
+| Controller CPU, jog test | 130% | 50% |
+| Passes per second while moving | 700,000–1,200,000 | 340–690 |
+| Allocated per 2 s of motion | 283 MB | 1 MB |
+| gen0 collections per 2 s of motion | 55 | 0 |
+
+Homing, real ASTRO on the laptop, five homes each, commanded travel past the
+home value on the fast approach (average, range):
+
+| Axis | Unthrottled | Paced |
+|---|---|---|
+| Vertical | 2.12 mm (1.5–3.2) | 2.13 mm (1.8–2.5) |
+| Horizontal | 1.67 mm (1.3–2.3) | 1.75 mm (1.3–2.0) |
+| Joint 1 | 1.80° (1.4–2.3) | 2.19° (1.6–2.6) |
+
+All ten homes completed. The earlier attempt that broke homing (#112) was a 4 ms
+gate, and it predates the Windows timer fix, when a 1 ms sleep could last about
+15 ms. `Thread.Sleep(1)` relies on that fix (`KeepTimerResolution`) on Windows.
+
+Rules for this loop now:
+
+- Keep the wait at one `Thread.Sleep(1)`. Do not lengthen it or make it
+  conditional without repeating the homing measurement above on hardware.
+- With `STB_TRACE=1` the loop prints `[Motion trace]` every 2 s (passes per
+  second and the longest gap between passes), and the STB trace prints gen0
+  collections and megabytes allocated per window.
 
 ## What NOT to do (each of these was tried and broke homing)
 

@@ -341,6 +341,7 @@ public class STB4100 : IMotionDriver
     private static readonly int SliceMaxSteps = (int)EnvD("STB_SLICE_MAXSTEPS", 1000000);   // no cap unless set; TODO: from each motor's max speed x slice x 1.1
     private static readonly long BacklogTicks = (long)(EnvD("STB_SLICE_BACKLOG_MS", 100) * Stopwatch.Frequency / 1000.0);
     private int _traceSkips;
+    private int _gcW0, _gcW1, _gcW2; private long _gcWBytes; private double _gcWPause;
     private int LimitSlice(int pin, int want)
     {
         int last = _lastStep[pin];
@@ -495,6 +496,13 @@ public class STB4100 : IMotionDriver
         double ms(long t) => t * 1000.0 / Stopwatch.Frequency;
         if (_tracePackets > 1)
             Console.WriteLine($"[STB trace] {_tracePackets} jog packets, gap avg {ms(_traceSumGap) / (_tracePackets - 1):F1} ms max {ms(_traceMaxGap):F1} ms, empty {_traceZero}, max steps/packet {string.Join(",", _traceMaxSteps)}, max change between packets {_traceMaxDelta}, max lag {_traceMaxLag} steps, catch-up slices {_traceSplit}, skips {_traceSkips}, board queue min/avg/max {(_leadSamples > 0 ? $"{_leadMin}/{(double)_leadSum / _leadSamples:F1}/{_leadMax} slices (max {_leadStepsMax} steps, {_leadSamples} reports)" : "n/a")}");
+        if (_tracePackets > 1)
+        {
+            // [diagnostics] how hard the process is allocating: collections and bytes allocated in this window
+            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2); long ab = GC.GetTotalAllocatedBytes(false);
+            Console.WriteLine($"[STB trace] gc in window: gen0 {g0 - _gcW0}, gen1 {g1 - _gcW1}, gen2 {g2 - _gcW2}, allocated {(ab - _gcWBytes) / 1048576.0:F0} MB, pause total {GC.GetTotalPauseDuration().TotalMilliseconds - _gcWPause:F0} ms");
+        }
+        _gcW0 = GC.CollectionCount(0); _gcW1 = GC.CollectionCount(1); _gcW2 = GC.CollectionCount(2); _gcWBytes = GC.GetTotalAllocatedBytes(false); _gcWPause = GC.GetTotalPauseDuration().TotalMilliseconds;
         _traceMaxDelta = 0; _traceMaxLag = 0; _traceSplit = 0; _traceSkips = 0;
         _leadMin = int.MaxValue; _leadMax = int.MinValue; _leadStepsMax = 0; _leadSamples = 0; _leadSum = 0;
         _traceWindow = now; _tracePackets = 0; _traceMaxGap = 0; _traceSumGap = 0; _traceZero = 0; _traceLast = 0;

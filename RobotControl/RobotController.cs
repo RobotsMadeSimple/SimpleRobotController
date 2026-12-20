@@ -468,7 +468,7 @@ namespace Controller.RobotControl
             stb.Start();
 
             // Motion and program execution run on SEPARATE threads. The motion
-            // thread owns all motion state and runs unthrottled; the program thread
+            // thread owns all motion state and runs at about 1 kHz; the program thread
             // drives the built/background programs and sleeps between ticks. A stall
             // in program execution (GC, preemption, a slow step) can no longer freeze
             // the arm — the motion thread keeps running. They communicate only
@@ -480,18 +480,40 @@ namespace Controller.RobotControl
         }
 
         // LOAD-BEARING TIMING — see docs/stb-loop-timing.md before changing.
-        // Motion thread. Unthrottled, exactly like the PR #100 era: no gate, no
-        // sleep, no spin. Owns every motion-state field (profilers, positions,
-        // targets, homing state) — nothing else may mutate them. Adding any
-        // gate/Sleep/SpinWait here delays sensor reaction and reintroduces homing
-        // overshoot (#112). Burns a core continuously.
+        // Motion thread. Owns every motion-state field (profilers, positions,
+        // targets, homing state) — nothing else may mutate them. Paced at one
+        // Thread.Sleep(1) per pass (Dec 2026): measured on the real ASTRO, homing
+        // overshoot is unchanged against the old unthrottled loop, which burned a
+        // core and allocated about 140 MB/s while moving. Do not add a longer or
+        // conditional wait without re-measuring homing — see docs/stb-loop-timing.md.
+        private static readonly bool MotionTrace     = Environment.GetEnvironmentVariable("STB_TRACE") == "1";
+        private long _mtLast, _mtWindow, _mtMaxGap, _mtPasses, _mtIdle, _mtMaxGapBusy;
+
+        // [diagnostics, STB_TRACE=1 only] passes per second and the longest time between two passes.
+        private void TraceMotionLoop(bool idle)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_mtLast != 0)
+            {
+                long gap = now - _mtLast;
+                if (gap > _mtMaxGap) _mtMaxGap = gap;
+                if (!idle && gap > _mtMaxGapBusy) _mtMaxGapBusy = gap;
+            }
+            _mtLast = now; _mtPasses++; if (idle) _mtIdle++;
+            if (_mtWindow == 0) _mtWindow = now;
+            if (now - _mtWindow < 2 * System.Diagnostics.Stopwatch.Frequency) return;
+            double secs = (now - _mtWindow) / (double)System.Diagnostics.Stopwatch.Frequency, f = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Console.WriteLine($"[Motion trace] {_mtPasses / secs:F0} passes/s ({100.0 * _mtIdle / _mtPasses:F0}% idle), longest gap {_mtMaxGap * f:F1} ms, longest gap while busy {_mtMaxGapBusy * f:F1} ms");
+            _mtWindow = now; _mtPasses = 0; _mtIdle = 0; _mtMaxGap = 0; _mtMaxGapBusy = 0;
+        }
+
         private void MotionLoop()
         {
             // [local diag, not for commit] MOTION_PRIO=1|2: AboveNormal|Highest for the planner thread
             var mp = Environment.GetEnvironmentVariable("MOTION_PRIO");
             if (mp == "1") Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             if (mp == "2") Thread.CurrentThread.Priority = ThreadPriority.Highest;
-            Console.WriteLine($"[Motion] Motion loop priority: {Thread.CurrentThread.Priority}");
+            Console.WriteLine($"[Motion] Motion loop priority: {Thread.CurrentThread.Priority}, paced at about 1 ms per pass");
             while (true)
             {
                 try
@@ -535,6 +557,13 @@ namespace Controller.RobotControl
                     // carries on while the robot follows.)
                     stb.moving   = IsMoving || _trkHolding;
                     _motionActive = IsMoving;
+
+                    // Pacing — see "Motion loop pacing" in docs/stb-loop-timing.md. One pass about every
+                    // millisecond is far more than the consumers need (the STB sender takes one target
+                    // every 5 ms; the board reports its inputs every 48 ms), and it stops this thread
+                    // burning a core and flooding the garbage collector with per-pass allocations.
+                    Thread.Sleep(1);
+                    if (MotionTrace) TraceMotionLoop(!IsMoving && !_homing.IsActive);
 
                     if (diag)
                     {

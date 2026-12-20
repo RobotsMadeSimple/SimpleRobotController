@@ -36,7 +36,7 @@ namespace Controller.RobotControl
             Environment.GetEnvironmentVariable("RMS_DIAG") is "1" or "true" or "TRUE";
 
         // Log a control-loop tick only when it runs longer than this. Normal
-        // unthrottled ticks are sub-millisecond; anything above this is a stall.
+        // ticks are sub-millisecond of work (plus a 1 ms sleep); anything above this is a stall.
         public const double SlowTickMs = 15.0;
 
         // Log a single ExecuteStep call only when it blocks the program thread
