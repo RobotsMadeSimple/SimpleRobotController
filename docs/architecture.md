@@ -10,7 +10,7 @@ One process, three long-lived threads plus device threads:
 
 | Thread | Owner | Tick | Owns |
 |---|---|---|---|
-| `MotionLoop` | `RobotController` | unthrottled (burns a core on purpose) | profilers, current/target pose, kinematics, homing, joint limits, the motion command queue |
+| `MotionLoop` | `RobotController` | about 1 kHz (`Thread.Sleep(1)` per pass; see `stb-loop-timing.md`) | profilers, current/target pose, kinematics, homing, joint limits, the motion command queue |
 | `ProgramLoop` | `RobotController` | ~1 ms | `ProgramExecutor.Update()`, background executors, status light |
 | ASP.NET thread pool | Kestrel | per request | WebSocket commands, HTTP endpoints |
 | one per device | `NanoDevice`, `AuxAxisDevice`, `CameraDevice`, `VisionProcessor`, `STB4100` (two) | device-specific | serial/HID/camera I/O |
