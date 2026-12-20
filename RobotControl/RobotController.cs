@@ -487,6 +487,11 @@ namespace Controller.RobotControl
         // overshoot (#112). Burns a core continuously.
         private void MotionLoop()
         {
+            // [local diag, not for commit] MOTION_PRIO=1|2: AboveNormal|Highest for the planner thread
+            var mp = Environment.GetEnvironmentVariable("MOTION_PRIO");
+            if (mp == "1") Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+            if (mp == "2") Thread.CurrentThread.Priority = ThreadPriority.Highest;
+            Console.WriteLine($"[Motion] Motion loop priority: {Thread.CurrentThread.Priority}");
             while (true)
             {
                 try
