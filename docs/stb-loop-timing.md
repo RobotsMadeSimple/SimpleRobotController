@@ -76,6 +76,33 @@ baseline. Look at the board side or the sensor wiring first, and measure
 overshoot directly from the board's reported step counts (present in every
 status report) before changing any timing here.
 
+## Sliced sending (prototype, on by default on this branch)
+
+Added December 2026 to remove chunky and sporadically jerky motion on Windows. The three loops above and
+their gates are unchanged; what changed is what each Jog packet carries.
+
+- The board plays one Jog packet per ~5 ms slice from a queue of up to 100 slices (0.5 s). Its clock runs
+  about 0.45% slower than the PC's. Status reports arrive every 48 ms whatever the write rate.
+- Before: each packet carried "whatever error has built up since the last packet", so a late tick (timer
+  resolution, GC pause, scheduling) became one oversized packet and a lurch, and on long moves the board
+  queue drifted to full, so motion continued 0.3-0.5 s after the last packet.
+- Now (`SendSlices`): each packet is one fixed 5 ms slice of the planner's path, read from a timestamped
+  history of targets 25 ms in the past. The board is kept about 8 slices (40 ms) ahead. Missed ticks are
+  sent as extra equal slices, one per tick. The slice period is trimmed from the measured board queue so
+  the queue does not creep. One packet may not differ from the previous by more than max(4, 25%) steps.
+  If the sender falls more than 100 ms behind it skips forward and the limiter absorbs the difference.
+  The history is reset whenever positions are re-declared (homing re-reference, SetHomed).
+- Only status code 7 (first packet of the reset sequence) empties the board queue. ClearSteps, the Reset
+  command and simply stopping do not. HardStop, e-stop and homing's StopAtSwitch do not send it yet.
+
+Environment switches: `STB_SLICE=0` (old sending), `STB_LEAD_MS` (40), `STB_SLICE_DELAY_MS` (25),
+`STB_SLICE_DRIFT=0`, `STB_SLICE_MAXSTEPS` (hard per-slice cap, off by default), `STB_SLICE_BACKLOG_MS` (100),
+`STB_TRACE=1` (timing lines every 2 s), `STB_TIMER=0` (Windows timer fix off). `STB_DRYRUN` and
+`STB_TEST_STOP_*` are bench-test hooks.
+
+Tested on Windows on the real ASTRO: homing, jogs, MoveJ, MoveL up to 1000 mm/s / 1500 mm/s2.
+Not yet tested: Linux, program runs, blended paths, conveyor tracking, the CNC robot type.
+
 ## History
 
 - `d4dda23` (PR #100) — the known-good baseline this section is pinned to.
