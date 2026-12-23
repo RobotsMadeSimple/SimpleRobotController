@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Controller.RobotControl.AuxAxis;
 using Controller.RobotControl.UsbRelay;
 
 namespace Controller.RobotControl.Commands;
@@ -22,6 +23,7 @@ internal sealed class SystemCommands
     {
         d.Add("GetRobotInfo",      GetRobotInfo);
         d.Add("GetStatus",         GetStatus);
+        d.Add("GetPrograms",       _ => new { programs = _programs.GetProgramsSummary() });
         d.Add("Update",            Update);
         d.Add("RestartController", RestartController);
         d.Add("SetRobotIdentity",  SetRobotIdentity);
@@ -70,16 +72,49 @@ internal sealed class SystemCommands
 
         var speeds = robot.MotionParameters;
         var fault  = robot.FaultStatus;
+        var estop  = robot.Estop.State;
         string homingState = robot.HomingState;
+
+        // Aux axis positions (linear mm per axis, keyed "<deviceId>:<axisIndex>") so the 3D viewer can
+        // animate position-driven mechanisms — a servo gripper's jaws, a silo lift — live from the
+        // broadcast. mm when the axis is Linear with mmPerRev set, else raw steps.
+        var auxAxes = new Dictionary<string, double>();
+        // How many parts each Silo-role axis is holding right now, keyed the same "<deviceId>:<axisIndex>"
+        // as auxAxes — so the 3D viewer can show a silo's live fill (not a permanently full stack).
+        var siloCounts = new Dictionary<string, double>();
+        foreach (var dev in robot.AuxAxisManager.GetState())
+            foreach (var ax in dev.Axes)
+            {
+                double denom = ax.StepsPerRev * (ax.GearRatio == 0 ? 1 : ax.GearRatio);
+                double mm = ax.AxisType == AuxAxisType.Linear && ax.MmPerRev > 0 && denom != 0
+                    ? ax.Position * ax.MmPerRev / denom
+                    : ax.Position;
+                auxAxes[$"{dev.DeviceId}:{ax.AxisIndex}"] = mm;
+                if (robot.AuxAxisManager.GetAxisConfig(dev.DeviceId, ax.AxisIndex) is { Role: AuxAxisRole.Silo } silo)
+                    siloCounts[$"{dev.DeviceId}:{ax.AxisIndex}"] = silo.SiloCount;
+            }
 
         return new
         {
+            // Aux axis linear positions, for position-driven 3D viewer animation (see above).
+            auxAxes,
+            // Live part count per Silo-role aux axis, for the 3D viewer's silo fill.
+            siloCounts,
+
             moving = robot.IsMoving,
             wasHomed = robot.Homed,
+            // Per-joint referenced state [J1/X, Horizontal/Y, Vertical/Z, J4/RZ] — a joint is
+            // referenced once homed or set to a known value; wasHomed is all four.
+            jointReferenced = robot.JointReferenced,
             homingState,
             isHoming = homingState != HomingSequencer.IdleStateName,
             lastPointUpdate = robot.pointRepo.LastUpdatedUnixMs,
+            // Bumped whenever a recording starts/stops/saves/deletes, so the app refetches
+            // the recordings list only on change (not every poll).
+            lastRecordingUpdate = robot.IoHistory.LastRecordingUpdate,
             driverConnected = stb.connected,
+            motionDriver = stb.Kind,
+            motionBoard = (stb as Controller.RobotControl.Controllers.SerialStepper.SerialStepperDriver)?.Board,
             driverOk = stb.connected && stb.status != 0,
 
             x = position.X,
@@ -144,12 +179,38 @@ internal sealed class SystemCommands
                 Names     = relay.GetRelayNames(),
             },
 
-            // Program cycle — summary only (no logs / images)
-            programs = _programs.GetProgramsSummary(),
+            // IO-device state (Nanos + any aux-stepper spare-pin IO) rides along in the broadcast
+            // (same shape as GetIO's `ioDevices`) so live values — load-cell readings especially,
+            // which stream at the HX711 rate — update every poll instead of only on page entry.
+            // Serialized to a JSON string so the app reuses its GetIO decoder; it change-detects
+            // before re-rendering so unchanging digital pins don't churn.
+            ioDevices = JsonSerializer.Serialize(robot.GetAllIoStates(), CommandJson.CamelCaseWithEnums),
+
+            // User-defined generic serial devices — live state (connected + rolling tx/rx console) rides
+            // along like ioDevices so the app's console updates every poll. Serialized to a JSON string
+            // so the app reuses its GetSerialDevices decoder.
+            serialDevices = JsonSerializer.Serialize(robot.SerialManager.GetAllStates(), CommandJson.CamelCaseWithEnums),
+
+            // Conveyor tracking — per conveyor: travel, speed, the queued parts (≤ 16) and the
+            // tracked one (docs/conveyor-tracking.md). Rebuilt at most every 100 ms.
+            conveyors = robot.Conveyors?.Status(),
+
+            // Program cycle — the full summary now rides behind lastProgramUpdate (fetched via
+            // GetPrograms), so it isn't re-sent every poll. Only a compact live block for the
+            // actively-running program(s) is broadcast so the monitor view stays real-time.
+            activePrograms = _programs.GetActivePrograms(),
+            lastProgramUpdate = _programs.LastUpdatedUnixMs,
 
             // Tool repository
             lastToolUpdate = robot.toolRepo.LastUpdatedUnixMs,
             activeTool     = robot.ActiveToolName,
+            // The active tool's stable id (GetTools `id`), null when no tool is active — what a
+            // cell package's tools[].controllerTool matches (docs/cell-package.md §3.2).
+            activeToolId   = string.IsNullOrEmpty(robot.ActiveToolName) ? null : robot.toolRepo.Get(robot.ActiveToolName)?.Id,
+
+            // 3D cell packages — bumped on upload/delete/active change and on a change to an
+            // adjustable build-length setting or the robot type; refetch /cells/active on change.
+            lastCellUpdate = robot.Cells?.LastUpdatedUnixMs ?? 0,
 
             // Local repository
             lastLocalUpdate = robot.localRepo.LastUpdatedUnixMs,
@@ -157,7 +218,7 @@ internal sealed class SystemCommands
 
             // Background programs currently running
             backgroundPrograms = _background.GetStatuses()
-                .Select(s => new { name = s.Name, currentStep = s.CurrentStep })
+                .Select(s => new { id = s.Id, name = s.Name, currentStep = s.CurrentStep })
                 .ToList(),
 
             // Built program repository
@@ -180,8 +241,23 @@ internal sealed class SystemCommands
             jointLimitsEnabled = config.JointLimitsEnabled,
             robotType          = config.RobotType,
 
+            // Hardwired e-stop (docs/estop.md) + alarm history — refetch GetAlarms on lastAlarmUpdate.
+            estopEnabled       = estop.Enabled,
+            estopActive        = estop.Active,
+            estopLatched       = estop.Latched,
+            estopInput         = estop.Raw,
+            estopInputHealthy  = estop.Healthy,
+            estopSourceOnline  = estop.SourceOnline,
+            estopSource        = estop.Label,
+            estopReason        = estop.Reason,
+            activeAlarmCount   = robot.Alarms.ActiveCount,
+            lastAlarmUpdate    = robot.Alarms.LastUpdatedUnixMs,
+
             version = RobotController.Version,
             isLinux = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux),
+
+            // Installed plugins — summary only (docs/plugins.md §7)
+            plugins = robot.PluginManager?.GetStatusSummary() ?? new List<object>(),
         };
     }
 

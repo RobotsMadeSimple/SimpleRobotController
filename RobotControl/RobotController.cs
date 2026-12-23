@@ -1,10 +1,11 @@
 using Controller.RobotControl.Commands;
+using Controller.RobotControl.Controllers;
 using Controller.RobotControl.Controllers.STB4100;
 using Controller.RobotControl.Hosting;
 using Controller.RobotControl.Persistence;
 using Controller.RobotControl.AuxAxis;
 using Controller.RobotControl.MotionProfilers;
-using Controller.RobotControl.Nano;
+using Controller.RobotControl.Io;
 using Controller.RobotControl.Robots;
 using Controller.RobotControl.Robots.ASTRO;
 using Controller.RobotControl.Robots.CNC4Axis;
@@ -16,7 +17,8 @@ using System.Numerics;
 
 namespace Controller.RobotControl
 {
-    internal class RobotController : IHomingHost
+    // partial: e-stop monitoring + the alarm watch live in RobotController.Safety.cs
+    internal partial class RobotController : IHomingHost
     {
         // ── Tuning constants ──────────────────────────────────────────────────
         /// <summary>Speed override bounds: 5%–200% of the programmed speed.</summary>
@@ -33,7 +35,10 @@ namespace Controller.RobotControl
         public BuiltProgramRepository builtProgramRepo = new();
         public GridRepository  gridRepo  = new();
         public StackRepository stackRepo = new();
-        public STB4100 stb = new();
+        /// <summary>The motor driver board (STB4100 by default, or a step-stream serial board).
+        /// Picked from <see cref="RobotConfig.MotionDriver"/> by <see cref="SetConfig"/> before
+        /// <see cref="Start"/>; a later change takes effect on the next controller start.</summary>
+        public IMotionDriver stb { get; private set; } = new STB4100();
         private RobotIdentity _identity = new();
         public Action<RobotIdentity>? OnIdentityChanged;
         // ── Motion error latch ────────────────────────────────────────────
@@ -99,6 +104,11 @@ namespace Controller.RobotControl
 
         // Hard-stop flag — set from any thread, consumed exclusively on the control loop thread
         private volatile bool _hardStopRequested;
+
+        // Motion-stop flag (a move step's stop condition fired) — set from the program thread,
+        // consumed exclusively on the control loop thread. Ends the program move only: no aux
+        // stop, no jog stop, no homing reset, unlike a hard stop.
+        private volatile bool _motionStopRequested;
 
         // Drain-queue flag — set from any thread, consumed exclusively on the control loop thread in RunCommands()
         private volatile bool _drainQueueRequested;
@@ -209,11 +219,21 @@ namespace Controller.RobotControl
         // replaced by SetConfig, read on the motion, program and WS threads.
         private volatile RobotConfig _config = new();
 
-        // If the Robot was homed from startup
-        // Volatile: written on the motion thread, read on WS/program threads (and
-        // startHoming is requested from those threads).
-        private volatile bool homed = false;
+        // Per-joint "referenced" state as a bitmask over the 4 logical joints:
+        // bit 0 = J1/X, 1 = Horizontal/Y, 2 = Vertical/Z, 3 = J4/RZ. A joint becomes
+        // referenced when it is homed or set to a known value (SetJointPosition). The
+        // robot counts as homed only once all four are referenced. Replaces the old
+        // single `homed` bool. Volatile int, written only on the motion thread (single
+        // writer, so |= is safe), read on WS/program threads.
+        private const int AllJointsReferenced = 0b1111;
+        private volatile int _referencedMask = 0;
         private volatile bool startHoming = false;
+
+        private void MarkJointReferenced(int joint) { if (joint is >= 0 and <= 3) _referencedMask |= 1 << joint; }
+        private void MarkAllReferenced() => _referencedMask = AllJointsReferenced;
+        private void ClearAllReferenced() => _referencedMask = 0;
+        // CNC joint targets live at vector indices X=0, Y=1, Z=2, RZ=5 — map to logical 0..3.
+        private static int CncVectorToLogical(int vectorJoint) => vectorJoint switch { 0 => 0, 1 => 1, 2 => 2, 5 => 3, _ => -1 };
 
         // Homing state machine — ticked by RunHoming on the motion thread.
         private readonly HomingSequencer _homing;
@@ -247,6 +267,14 @@ namespace Controller.RobotControl
         // Speed override: MinSpeedOverrideFactor–MaxSpeedOverrideFactor (5%–200%), default 1.0 (100%)
         public double SpeedOverrideFactor { get; internal set; } = 1.0;
 
+        /// <summary>
+        /// A program's SetSpeedFactor as carried on its move commands (<see cref="RobotCommand.SpeedFactor"/>),
+        /// limited to 1 %–100 %: it multiplies the operator override, so a program can slow itself
+        /// down but never run faster than the operator allows. A non-number reads as 100 %.
+        /// </summary>
+        internal static double ProgramSpeedFactor(double factor) =>
+            double.IsFinite(factor) ? Math.Clamp(factor, 0.01, 1.0) : 1.0;
+
         // ── Nano IO ───────────────────────────────────────────────────────────
         public NanoManager NanoManager { get; private set; } = null!;
         private long _lastStatusLightMs = 0;
@@ -257,8 +285,27 @@ namespace Controller.RobotControl
         // ── Aux Stepper Axes ──────────────────────────────────────────────────
         public AuxAxisManager AuxAxisManager { get; private set; } = null!;
 
+        // ── Generic serial devices (user-defined) ─────────────────────────────
+        public Serial.GenericSerialManager SerialManager { get; private set; } = null!;
+
+        /// <summary>Every IO device's live state — the Nano edge devices plus any aux-stepper
+        /// device that has spare-pin IO configured. This is the single source the GetIO response
+        /// and the GetStatus `ioDevices` field both serialize.</summary>
+        public List<Io.IoDeviceState> GetAllIoStates()
+        {
+            var states = NanoManager.GetAllStates();
+            states.AddRange(AuxAxisManager.GetAllIoStates());
+            return states;
+        }
+
         // ── USB Cameras ───────────────────────────────────────────────────────
         public Camera.CameraManager CameraManager { get; private set; } = null!;
+
+        // ── Phone / client data devices ───────────────────────────────────────
+        public Devices.DeviceManager DeviceManager { get; private set; } = null!;
+
+        // ── IO value history + recordings ─────────────────────────────────────
+        public History.IoHistoryService IoHistory { get; private set; } = null!;
 
         // ── Vision ────────────────────────────────────────────────────────────
         public Vision.VisionProgramRepository VisionRepo    { get; private set; } = null!;
@@ -270,6 +317,21 @@ namespace Controller.RobotControl
 
         // ── Webhooks ──────────────────────────────────────────────────────────
         public WebhookManager WebhookManager { get; private set; } = new();
+
+        // ── Plugins ───────────────────────────────────────────────────────────
+        /// <summary>
+        /// External plugin processes (docs/plugins.md). Rooted at the data directory (the
+        /// current directory at construction). Constructed side-effect free; Program.cs
+        /// discovers plugins and starts them once the web host is listening.
+        /// </summary>
+        public Plugins.PluginManager PluginManager { get; internal set; } = null!;
+
+        // ── 3D cell packages ──────────────────────────────────────────────────
+        /// <summary>
+        /// Cell packages under &lt;data&gt;/cells (docs/cell-package.md §4). The active id is the
+        /// config's activeCellId, persisted to robot-config.json when the repository changes it.
+        /// </summary>
+        public global::Controller.RobotControl.Cells.CellRepository Cells { get; internal set; } = null!;
 
         // ── Program vision snapshots ──────────────────────────────────────────
         private readonly Dictionary<string, byte[]> _programVisionSnapshots = new();
@@ -313,14 +375,31 @@ namespace Controller.RobotControl
             // here. Call Start() once identity/config have been applied so the
             // first motion tick and the first STB write already see the real config.
             _homing = new HomingSequencer(this);
+            InitSafety(); // alarm history (RobotController.Safety.cs)
 
-            NanoManager = new NanoManager("nano_config.json");
+            NanoManager = new NanoManager("io_devices.json");
+
+            // IO value history + recordings (in-RAM rolling buffer, opt-in disk persistence).
+            // Subscribes to the nano load-cell sample event; generic over any numeric channel.
+            IoHistory = new History.IoHistoryService("io_history");
+            IoHistory.AttachNano(NanoManager);
 
             RelayManager = new UsbRelayManager();
 
             AuxAxisManager = new AuxAxisManager("aux_config.json");
 
+            // User-defined generic serial devices (one fixed port each, no ID? probe).
+            SerialManager = new Serial.GenericSerialManager("serial_devices.json");
+
+            // Conveyor tracking (docs/conveyor-tracking.md) — config + runtime; its sensor thread
+            // starts in Start().
+            Conveyors = new global::Controller.RobotControl.Conveyors.ConveyorService(
+                new global::Controller.RobotControl.Conveyors.ConveyorRepository("conveyors.json"),
+                new global::Controller.RobotControl.Conveyors.ControllerConveyorSource(this));
+
             CameraManager = new Camera.CameraManager("camera_config.json");
+
+            DeviceManager = new Devices.DeviceManager("device_config.json");
 
             VisionRepo    = new Vision.VisionProgramRepository("vision_programs");
             VisionManager = new Vision.VisionManager(CameraManager, VisionRepo);
@@ -335,8 +414,36 @@ namespace Controller.RobotControl
                 isBackground: false, globalVars: backgroundProgramManager.GlobalVars,
                 globalImages: backgroundProgramManager.GlobalImages, backgroundManager: backgroundProgramManager);
 
+            Cells = new global::Controller.RobotControl.Cells.CellRepository(Directory.GetCurrentDirectory(),
+                () => _config.ActiveCellId,
+                id => { var c = _config; c.ActiveCellId = id; RobotConfigService.Save(c); });
+
+            PluginManager = CreatePluginManager();
+            // variables.get / variables.set: the program's executor (foreground or background), or the globals.
+            PluginManager.VariablesGetter = name =>
+                Execution.PluginVariables.Get(name, programExecutor, backgroundProgramManager);
+            PluginManager.VariablesSetter = (name, values) =>
+                Execution.PluginVariables.Set(name, values, programExecutor, backgroundProgramManager);
+
             _commands = CommandDispatcher.Create(this, programManager, programExecutor, backgroundProgramManager);
         }
+
+        private Plugins.PluginManager CreatePluginManager() => new(Directory.GetCurrentDirectory(), new Plugins.PluginManagerOptions
+        {
+            // controller.command goes through the dispatcher exactly like a WebSocket client.
+            CommandHandler = async cmd => await AddCommand(cmd),
+            StatusProvider = () => _commands.TryGet("GetStatus", out var getStatus)
+                ? getStatus(new CommandMessage { Type = "Command", Id = "plugin-status", Command = "GetStatus" }).GetAwaiter().GetResult()
+                : null,
+            RobotProvider = () =>
+            {
+                var pos   = GetCurrentPosition();
+                var fault = FaultStatus;
+                return new Plugins.PluginRobotSnapshot(pos.X, pos.Y, pos.Z, pos.RX, pos.RY, pos.RZ, IsMoving,
+                                                       Homed, fault.Faulted, fault.Joint, fault.Message);
+            },
+            IoProvider = io => ProgramExecutor.AddIoVariables(this, io),
+        });
 
         private int _started;
 
@@ -353,28 +460,60 @@ namespace Controller.RobotControl
             NanoManager.Start();
             RelayManager.Start();
             AuxAxisManager.Start();
+            SerialManager.Start();
+            Conveyors.Reload(); // ask the aux boards the conveyors use to stream positions
+            Conveyors.Start();
             CameraManager.Start();
 
             stb.Start();
 
             // Motion and program execution run on SEPARATE threads. The motion
-            // thread owns all motion state and runs unthrottled; the program thread
+            // thread owns all motion state and runs at about 1 kHz; the program thread
             // drives the built/background programs and sleeps between ticks. A stall
             // in program execution (GC, preemption, a slow step) can no longer freeze
             // the arm — the motion thread keeps running. They communicate only
             // through QueuedCommands, the volatile request flags, and MotionBusy.
             new Thread(MotionLoop)  { IsBackground = true, Name = "MotionLoop"  }.Start();
             new Thread(ProgramLoop) { IsBackground = true, Name = "ProgramLoop" }.Start();
+            // E-stop input + alarm watch — its own thread, off the motion and STB loops.
+            StartSafetyThread();
         }
 
         // LOAD-BEARING TIMING — see docs/stb-loop-timing.md before changing.
-        // Motion thread. Unthrottled, exactly like the PR #100 era: no gate, no
-        // sleep, no spin. Owns every motion-state field (profilers, positions,
-        // targets, homing state) — nothing else may mutate them. Adding any
-        // gate/Sleep/SpinWait here delays sensor reaction and reintroduces homing
-        // overshoot (#112). Burns a core continuously.
+        // Motion thread. Owns every motion-state field (profilers, positions,
+        // targets, homing state) — nothing else may mutate them. Paced at one
+        // Thread.Sleep(1) per pass (Dec 2026): measured on the real ASTRO, homing
+        // overshoot is unchanged against the old unthrottled loop, which burned a
+        // core and allocated about 140 MB/s while moving. Do not add a longer or
+        // conditional wait without re-measuring homing — see docs/stb-loop-timing.md.
+        private static readonly bool MotionTrace     = Environment.GetEnvironmentVariable("STB_TRACE") == "1";
+        private long _mtLast, _mtWindow, _mtMaxGap, _mtPasses, _mtIdle, _mtMaxGapBusy;
+
+        // [diagnostics, STB_TRACE=1 only] passes per second and the longest time between two passes.
+        private void TraceMotionLoop(bool idle)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_mtLast != 0)
+            {
+                long gap = now - _mtLast;
+                if (gap > _mtMaxGap) _mtMaxGap = gap;
+                if (!idle && gap > _mtMaxGapBusy) _mtMaxGapBusy = gap;
+            }
+            _mtLast = now; _mtPasses++; if (idle) _mtIdle++;
+            if (_mtWindow == 0) _mtWindow = now;
+            if (now - _mtWindow < 2 * System.Diagnostics.Stopwatch.Frequency) return;
+            double secs = (now - _mtWindow) / (double)System.Diagnostics.Stopwatch.Frequency, f = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Console.WriteLine($"[Motion trace] {_mtPasses / secs:F0} passes/s ({100.0 * _mtIdle / _mtPasses:F0}% idle), longest gap {_mtMaxGap * f:F1} ms, longest gap while busy {_mtMaxGapBusy * f:F1} ms");
+            _mtWindow = now; _mtPasses = 0; _mtIdle = 0; _mtMaxGap = 0; _mtMaxGapBusy = 0;
+        }
+
         private void MotionLoop()
         {
+            // [local diag, not for commit] MOTION_PRIO=1|2: AboveNormal|Highest for the planner thread
+            var mp = Environment.GetEnvironmentVariable("MOTION_PRIO");
+            if (mp == "1") Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+            if (mp == "2") Thread.CurrentThread.Priority = ThreadPriority.Highest;
+            Console.WriteLine($"[Motion] Motion loop priority: {Thread.CurrentThread.Priority}, paced at about 1 ms per pass");
             while (true)
             {
                 try
@@ -389,6 +528,10 @@ namespace Controller.RobotControl
                     // Consume hard-stop flag before anything else touches the profilers
                     if (_hardStopRequested)
                         ExecuteHardStop();
+
+                    // A move step's stop condition fired: drop the program move in flight
+                    if (_motionStopRequested)
+                        ExecuteMotionStop();
 
                     // Apply motion-state changes posted from other threads (tool/local
                     // selection, StopJog, fault/bypass, SetHomed, kinematics reconfig)
@@ -409,8 +552,18 @@ namespace Controller.RobotControl
 
                     // Let the stepper motor drive toward the new targets, and publish
                     // the motion-busy signal the program thread polls for completion.
-                    stb.moving   = IsMoving;
+                    // (Holding on a tracked conveyor part moves the arm too, so it drives the STB
+                    // like a move — the same 5 ms cadence; MotionBusy stays false so the program
+                    // carries on while the robot follows.)
+                    stb.moving   = IsMoving || _trkHolding;
                     _motionActive = IsMoving;
+
+                    // Pacing — see "Motion loop pacing" in docs/stb-loop-timing.md. One pass about every
+                    // millisecond is far more than the consumers need (the STB sender takes one target
+                    // every 5 ms; the board reports its inputs every 48 ms), and it stops this thread
+                    // burning a core and flooding the garbage collector with per-pass allocations.
+                    Thread.Sleep(1);
+                    if (MotionTrace) TraceMotionLoop(!IsMoving && !_homing.IsActive);
 
                     if (diag)
                     {
@@ -502,7 +655,7 @@ namespace Controller.RobotControl
                 color = NeoPixelColor.Red;
             else if (startHoming || _homing.IsActive)
                 color = NeoPixelColor.Yellow;
-            else if (!homed)
+            else if (!Homed)
                 color = NeoPixelColor.Orange;
             else if (IsMoving)
                 color = NeoPixelColor.Blue;
@@ -522,8 +675,12 @@ namespace Controller.RobotControl
             // the soft-limit clamp uses this as the "where we already are" reference.
             _jointsBeforeTick.Copy(CurrentJointTargets);
 
+            // Conveyor tracking: this tick's belt sample (lock-free; no-op when nothing is tracked).
+            TrackingSample();
+
             if (continuousProfiler is not null)
             {
+                StopFollowing(); // blended runs are never tracked
                 CurrentPosition = continuousProfiler.Loop();
                 if (continuousProfiler.IsFinished)
                 {
@@ -539,13 +696,19 @@ namespace Controller.RobotControl
             else if (linearMotionProfiler is not null)
             {
                 CurrentPosition = linearMotionProfiler.Update();
-                if (linearMotionProfiler.IsFinished)
+                double progress = linearMotionProfiler.Progress;
+                bool finished = linearMotionProfiler.IsFinished;
+                if (finished)
                 {
                     // Set the position to the final postiion
                     CurrentPosition.Copy(TargetPosition);
                     // Destroy the profiler
                     linearMotionProfiler = null;
                 }
+
+                // A tracked MoveL rides on the belt: add its offset before IK.
+                if (_trkMove) ApplyMoveTracking(progress, finished);
+                else StopFollowing();
 
                 // Calculate IK to get the joint targets for the next interpolated linear movement
                 CurrentJointTargets = _kinematics.InverseKinematics(CurrentPosition, CurrentTool);
@@ -554,6 +717,7 @@ namespace Controller.RobotControl
             }
             else if (jointMotionProfiler is not null)
             {
+                StopFollowing();
                 // Always update first (matches linear pattern)
                 CurrentJointTargets = jointMotionProfiler.Update();
 
@@ -576,6 +740,7 @@ namespace Controller.RobotControl
             }
             else if (IsJogging)
             {
+                StopFollowing();
                 CurrentPosition = joggingMotionProfiler.Update(CurrentPosition);
                 // Calculate IK to get the joint targets for the next Jog movement
                 CurrentJointTargets = _kinematics.InverseKinematics(CurrentPosition, CurrentTool);
@@ -584,6 +749,7 @@ namespace Controller.RobotControl
             }
             else if (IsJointJogging)
             {
+                StopFollowing();
                 // Continue Jogging the joints that are moving
                 CurrentJointTargets = jointJoggingProfiler.Update(CurrentJointTargets);
 
@@ -595,12 +761,21 @@ namespace Controller.RobotControl
             }
             else if (IsToolJogging)
             {
+                StopFollowing();
                 CurrentPosition = toolJoggingMotionProfiler.Update(CurrentPosition);
                 // Calculate IK to get the joint targets for the next Jog movement
                 CurrentJointTargets = _kinematics.InverseKinematics(CurrentPosition, CurrentTool);
                 UpdateJointTargets();
                 if (_lastClampViolated) CurrentPosition = _kinematics.ForwardKinematics(CurrentTool);
             }
+            else if (_trkFollowing && _trkSession && !_faulted)
+            {
+                // No move running and a part is tracked: hold on the part (waits and gripper
+                // actions happen while following).
+                RunTrackingHold();
+            }
+            // Published for the STB drive (stb.moving) and the status: following with no move running.
+            _trkHolding = _trkFollowing && _trkSession && !IsMoving;
         }
         public void UpdateJointTargets()
         {
@@ -697,6 +872,7 @@ namespace Controller.RobotControl
 
             // Stop everything: clear profilers, force-stop jogs, halt any program so
             // it cannot keep re-issuing the offending move.
+            ClearTrackingMotion();
             linearMotionProfiler = null;
             jointMotionProfiler  = null;
             continuousProfiler   = null;
@@ -784,9 +960,16 @@ namespace Controller.RobotControl
 
         public void SetConfig(RobotConfig config)
         {
+            var prevType = _config.RobotType;
             _config = config;
+            // The driver board can only be swapped before Start(): its threads own the hardware.
+            if (Volatile.Read(ref _started) == 0 && stb.Kind != (MotionDrivers.IsKnown(config.MotionDriver) ? config.MotionDriver : MotionDrivers.Stb4100))
+                stb = MotionDrivers.Create(config.MotionDriver);
             ApplyMotorDirections();
             InitializeKinematics();
+            // A robot-type switch rebuilds the kinematics and invalidates every joint's
+            // position reference, so none of them count as referenced any more.
+            if (config.RobotType != prevType) ClearAllReferenced();
         }
 
         private void InitializeKinematics()
@@ -816,7 +999,8 @@ namespace Controller.RobotControl
                 _kinematics = new ASTROKinematics(
                     _config.AstroJoint1GearRatio,
                     _config.AstroJoint4GearRatio,
-                    _config.AstroCoreXyPulleyPcdMm);
+                    _config.AstroCoreXyPulleyPcdMm,
+                    RobotPresets.J4OffsetMm(_config.RobotType));
             }
         }
 
@@ -840,7 +1024,10 @@ namespace Controller.RobotControl
             object? payload;
             try
             {
-                payload = _commands.TryGet(command.Command, out var handler)
+                // Moves, jogs, homing and program starts are refused while the e-stop is active/latched.
+                payload = SafetyGate(command.Command) is { } refused
+                    ? refused
+                    : _commands.TryGet(command.Command, out var handler)
                     ? await handler(command)
                     : new { ok = false, error = "unknownCommand" };
             }
@@ -870,7 +1057,13 @@ namespace Controller.RobotControl
         internal bool ProgramRunning => programExecutor?.IsRunning == true;
         internal Vector6           LivePosition       => CurrentPosition;
         internal Vector6           LiveTargetPosition => TargetPosition;
-        internal bool              Homed              => homed;
+        internal bool              Homed              => _referencedMask == AllJointsReferenced;
+        /// <summary>Per-joint referenced state: [J1/X, Horizontal/Y, Vertical/Z, J4/RZ].</summary>
+        internal IReadOnlyList<bool> JointReferenced => new[]
+        {
+            (_referencedMask & 1) != 0, (_referencedMask & 2) != 0,
+            (_referencedMask & 4) != 0, (_referencedMask & 8) != 0,
+        };
         internal string            ActiveToolName     => activeTool;
         internal string            ActiveLocalName    => activeLocal;
 
@@ -893,11 +1086,17 @@ namespace Controller.RobotControl
 
             RobotCommand NewCommand = CommandJson.LoadParams<RobotCommand>(command);
             NewCommand.CommandType = command.Command;
+            // A grid cell / stack slot target: resolved, reach-checked and turned into x…rz here.
+            object? arrayAck = null;
+            if (command.Command is "MoveL" or "MoveJ" && (NewCommand.Grid != null || NewCommand.Stack != null))
+            {
+                if (ResolveArrayMove(NewCommand, out arrayAck) is { } refused) return refused;
+            }
             // Stamp with the current jog epoch so a stop arriving after this
             // enqueue can invalidate a trailing jog (see _jogGeneration).
             NewCommand.JogGeneration = _jogGeneration;
             QueuedCommands.Enqueue(NewCommand);
-            return null;
+            return arrayAck;
         }
 
         internal void RequestHome() => PostToMotionThread(() =>
@@ -907,6 +1106,10 @@ namespace Controller.RobotControl
         });
 
         internal void RequestSetHomed() => PostToMotionThread(SetAllHomed);
+
+        /// <summary>Declare one logical joint (0..3) to be at <paramref name="value"/> now — no motion.</summary>
+        internal void RequestSetJointPosition(int joint, double value)
+            => PostToMotionThread(() => SetJointPosition(joint, value));
 
         internal void StopJog()
         {
@@ -998,6 +1201,14 @@ namespace Controller.RobotControl
         });
         public void RunCommands()
         {
+            // E-stop active/latched: nothing queued may start (programs are aborted, clients are
+            // refused at the command gate — this catches a move already in the queue).
+            if (_estopInhibit)
+            {
+                if (!QueuedCommands.IsEmpty) QueuedCommands.Clear();
+                return;
+            }
+
             if (_drainQueueRequested)
             {
                 QueuedCommands.Clear();
@@ -1025,7 +1236,7 @@ namespace Controller.RobotControl
             // below — so the program thread never observes an empty queue together
             // with a stale "not moving" for a move we've just started (completion
             // race across the thread boundary). Reconciled to IsMoving each motion tick.
-            if (CommandType is "MoveL" or "OffsetL" or "MoveJ" or "StartContinuous")
+            if (CommandType is "MoveL" or "OffsetL" or "MoveJ" or "StartContinuous" or "MoveJoints")
                 _motionActive = true;
 
             switch (CommandType)
@@ -1040,13 +1251,18 @@ namespace Controller.RobotControl
                             LatchMotionError($"Point '{Command.Name}' not found");
                             break;
                         }
-                        MoveL(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride);
+                        MoveL(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile, Command.TrackTravel);
                     }
                     break;
 
                 case "OffsetL":
                     Vector6 NewPosition = CurrentPosition + Command.Vector6;
-                    MoveL(NewPosition, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride);
+                    MoveL(NewPosition, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile);
+                    break;
+
+                case "MoveJoints":
+                    // Joint-space target (X=J1, Y=J2, Z=J3, RZ=J4) — see RobotController.Motion.cs.
+                    MoveJoints(Command.Vector6, Command.Speed, Command.Accel, Command.Decel, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile);
                     break;
 
                 case "MoveJ":
@@ -1059,7 +1275,7 @@ namespace Controller.RobotControl
                             LatchMotionError($"Point '{Command.Name}' not found");
                             break;
                         }
-                        MoveJ(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride);
+                        MoveJ(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile, Command.TrackTravel);
                     }
                     break;
 
@@ -1068,7 +1284,7 @@ namespace Controller.RobotControl
                     // program thread mutating continuousProfiler directly.
                     if (Command.Waypoints is { Count: >= 2 })
                         StartContinuousMove(Command.Waypoints, Command.BlendRadii ?? new List<double>(),
-                            Command.Speed, Command.Accel, Command.Decel, Command.ApplySpeedOverride);
+                            Command.Speed, Command.Accel, Command.Decel, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile);
                     break;
 
                 case "SetTool":
@@ -1155,6 +1371,53 @@ namespace Controller.RobotControl
             }
 
             stb.OverwriteMotorTargets(m1Deg, m2Deg, m3Deg, m4Deg);
+            MarkAllReferenced();
+        }
+
+        /// <summary>
+        /// Declares one logical joint to be at <paramref name="value"/> right now, with no
+        /// motion — the manual / external-stimulus counterpart of the per-axis "set homed" the
+        /// homing sequence runs. Writes the value into the kinematics, overwrites the STB motor
+        /// targets from the new pose, and marks the joint referenced. Motion thread only.
+        /// joint: 0=J1/X, 1=Horizontal/Y, 2=Vertical/Z, 3=J4/RZ.
+        /// </summary>
+        public void SetJointPosition(int joint, double value)
+        {
+            if (_kinematics is ASTROKinematics astro)
+            {
+                switch (joint)
+                {
+                    case 0:
+                        astro.InterpolatedJoint1.JointAngleDeg = value;
+                        astro.CurrentJoint1.JointAngleDeg      = value;
+                        break;
+                    case 1:
+                        astro.InterpolatedJoint2.Cartesian = (value, astro.InterpolatedJoint2.Cartesian.z);
+                        astro.CurrentJoint2.Cartesian      = (value, astro.CurrentJoint2.Cartesian.z);
+                        break;
+                    case 2:
+                        astro.InterpolatedJoint2.Cartesian = (astro.InterpolatedJoint2.Cartesian.x, value);
+                        astro.CurrentJoint2.Cartesian      = (astro.CurrentJoint2.Cartesian.x, value);
+                        break;
+                    case 3:
+                        astro.InterpolatedJoint4.JointAngleDeg = value;
+                        astro.CurrentJoint4.JointAngleDeg      = value;
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(joint), "joint must be 0..3");
+                }
+                CommitAstroHomedJoints();
+            }
+            else
+            {
+                // CNC4Axis: logical 0..3 map to vector targets X/Y/Z/RZ (0/1/2/5).
+                SetCncJointHomed(joint switch
+                {
+                    0 => 0, 1 => 1, 2 => 2, 3 => 5,
+                    _ => throw new ArgumentOutOfRangeException(nameof(joint), "joint must be 0..3"),
+                }, value);
+            }
+            MarkJointReferenced(joint);
         }
         // ── Homing ────────────────────────────────────────────────────────────
         // Motion thread only. One sequencer phase per tick — see HomingSequencer.
@@ -1170,7 +1433,7 @@ namespace Controller.RobotControl
                 case HomingPhase.Complete:
                     startHoming = false;
                     _homing.Reset();
-                    homed = true;
+                    MarkAllReferenced();
                     break;
 
                 default:
@@ -1236,6 +1499,7 @@ namespace Controller.RobotControl
             var astro = Astro;
             astro.InterpolatedJoint2.Cartesian = (astro.InterpolatedJoint2.Cartesian.x, _config.VerticalHomePosition);
             astro.CurrentJoint2.Cartesian      = (astro.CurrentJoint2.Cartesian.x,      _config.VerticalHomePosition);
+            MarkJointReferenced(2);
             CommitAstroHomedJoints();
         }
 
@@ -1244,6 +1508,7 @@ namespace Controller.RobotControl
             var astro = Astro;
             astro.InterpolatedJoint2.Cartesian = (_config.HorizontalHomePosition, astro.InterpolatedJoint2.Cartesian.z);
             astro.CurrentJoint2.Cartesian      = (_config.HorizontalHomePosition, astro.CurrentJoint2.Cartesian.z);
+            MarkJointReferenced(1);
             CommitAstroHomedJoints();
         }
 
@@ -1252,6 +1517,7 @@ namespace Controller.RobotControl
             var astro = Astro;
             astro.InterpolatedJoint1.JointAngleDeg = _config.J1HomeOffsetDeg;
             astro.CurrentJoint1.JointAngleDeg      = _config.J1HomeOffsetDeg;
+            MarkJointReferenced(0);
             CommitAstroHomedJoints();
         }
 
@@ -1260,6 +1526,7 @@ namespace Controller.RobotControl
             var astro = Astro;
             astro.InterpolatedJoint4.JointAngleDeg = _config.J4HomeOffsetDeg;
             astro.CurrentJoint4.JointAngleDeg      = _config.J4HomeOffsetDeg;
+            MarkJointReferenced(3);
             CommitAstroHomedJoints();
         }
 
@@ -1288,6 +1555,7 @@ namespace Controller.RobotControl
             _kinematics.UpdateMotorTargets(CurrentJointTargets, out double m1Deg, out double m2Deg, out double m3Deg, out double m4Deg);
             stb.OverwriteMotorTargets(m1Deg, m2Deg, m3Deg, m4Deg);
             CurrentPosition = _kinematics.ForwardKinematics(CurrentTool);
+            MarkJointReferenced(CncVectorToLogical(joint));
         }
 
         // IHomingHost — called by the sequencer on the motion thread.
@@ -1322,6 +1590,18 @@ namespace Controller.RobotControl
         public void RequestQueueDrain()
         {
             _drainQueueRequested = true;
+        }
+
+        /// <summary>
+        /// Thread-safe: ends the program move in flight where it is (a move step's stop
+        /// condition fired). Consumed at the top of the next control loop iteration like
+        /// <see cref="HardStop"/>, but touches only the move profilers and the command queue
+        /// — aux axes, jogs and homing carry on. <c>MotionBusy</c> then clears on that tick, so
+        /// the executor sees the move complete and continues with the next step.
+        /// </summary>
+        public void RequestMotionStop()
+        {
+            _motionStopRequested = true;
         }
 
         /// <summary>
@@ -1370,6 +1650,22 @@ namespace Controller.RobotControl
         }
 
         /// <summary>
+        /// Must only be called from the control loop thread. Drops the move profilers and the
+        /// queued commands (a blended run or a jump's remaining legs) and nothing else — the
+        /// robot stays where the profile had it this tick.
+        /// </summary>
+        private void ExecuteMotionStop()
+        {
+            _motionStopRequested = false;
+            // A tracked move stopped by its condition keeps following the part from here.
+            StopTrackedMoveInPlace();
+            linearMotionProfiler = null;
+            jointMotionProfiler  = null;
+            continuousProfiler   = null;
+            QueuedCommands.Clear();
+        }
+
+        /// <summary>
         /// Must only be called from the control loop thread. Clears profilers,
         /// jogs, the command queue and homing state — no device I/O.
         /// </summary>
@@ -1379,6 +1675,8 @@ namespace Controller.RobotControl
             linearMotionProfiler = null;
             jointMotionProfiler = null;
             continuousProfiler = null;
+            ClearTrackingMotion(); // stop dead — no more riding on a conveyor part
+
             joggingMotionProfiler.ForceStop();
             jointJoggingProfiler.ForceStop();
             toolJoggingMotionProfiler.ForceStop();
@@ -1387,7 +1685,7 @@ namespace Controller.RobotControl
             _homing.Reset();
         }
 
-        public void MoveJ(Vector6 TargetPosition, double? Speed, double? Accel, double? Decel, Vector6? ToolOffset, bool applyOverride = false)
+        public void MoveJ(Vector6 TargetPosition, double? Speed, double? Accel, double? Decel, Vector6? ToolOffset, bool applyOverride = false, double programFactor = 1.0, string? profile = null, double? trackTravel = null)
         {
             if (IsMoving)
                 return;
@@ -1398,7 +1696,7 @@ namespace Controller.RobotControl
             // The global speed override scales program moves only (applyOverride) — including
             // program steps that don't set an explicit speed. Manual point moves and jogging
             // run at their commanded speed.
-            double jointSpeed = (Speed ?? this.SpeedJ) * (applyOverride ? SpeedOverrideFactor : 1.0);
+            double jointSpeed = (Speed ?? this.SpeedJ) * (applyOverride ? SpeedOverrideFactor * ProgramSpeedFactor(programFactor) : 1.0);
             double jointAccel = Accel ??= this.AccelJ;
             double jointDecel = Decel ??= this.DecelJ;
 
@@ -1412,16 +1710,24 @@ namespace Controller.RobotControl
                 this.TargetPosition = TargetPosition;
             }
 
+            // A tracked target (conveyor): aim at the predicted intercept instead — see
+            // RobotController.Conveyor.cs. Null = the intercept is out of reach (tracking stopped).
+            if (trackTravel is { } tr)
+            {
+                jointMotionProfiler = PlanTrackedJoint(this.TargetPosition, tr, jointSpeed, jointAccel, jointDecel, ResolveProfile(profile));
+                return;
+            }
+
             // Calculate the joint positions for the target position and the current tooling
             this.TargetJoints = _kinematics.InverseKinematics(this.TargetPosition, this.CurrentTool);
 
             // Generate a joint motion profile using the current and target joint positions
-            jointMotionProfiler = new(CurrentJointTargets, this.TargetJoints, jointSpeed, jointAccel, jointDecel);
+            jointMotionProfiler = new(CurrentJointTargets, this.TargetJoints, jointSpeed, jointAccel, jointDecel, ResolveProfile(profile));
         }
 
         
 
-        public void MoveL(Vector6 TargetPosition, double? Speed, double? Accel, double? Decel, Vector6? ToolOffset, bool applyOverride = false)
+        public void MoveL(Vector6 TargetPosition, double? Speed, double? Accel, double? Decel, Vector6? ToolOffset, bool applyOverride = false, double programFactor = 1.0, string? profile = null, double? trackTravel = null)
         {
             if (IsMoving)
                 return;
@@ -1430,7 +1736,7 @@ namespace Controller.RobotControl
 
             // Gather the commands motion params if there specified otherwise default to the last set ones.
             // Override scales program moves only (see MoveJ); manual/jog moves are unaffected.
-            double lineSpeed = (Speed ?? this.SpeedS) * (applyOverride ? SpeedOverrideFactor : 1.0);
+            double lineSpeed = (Speed ?? this.SpeedS) * (applyOverride ? SpeedOverrideFactor * ProgramSpeedFactor(programFactor) : 1.0);
             double lineAccel = Accel ??= this.AccelS;
             double lineDecel = Decel ??= this.DecelS;
 
@@ -1444,8 +1750,10 @@ namespace Controller.RobotControl
                 this.TargetPosition = TargetPosition;
             }
 
-            // Generate a new linear motion profiler for this move
-            linearMotionProfiler = new(CurrentPosition, this.TargetPosition, lineSpeed, lineAccel, lineDecel);
+            // Generate a new linear motion profiler for this move. A tracked target (conveyor)
+            // plans from its nominal start and rides on the belt — see RobotController.Conveyor.cs.
+            var start = BeginTrackedLinear(trackTravel, lineSpeed);
+            linearMotionProfiler = new(start, this.TargetPosition, lineSpeed, lineAccel, lineDecel, ResolveProfile(profile));
         }
 
         /// <summary>
@@ -1455,13 +1763,13 @@ namespace Controller.RobotControl
         /// single trapezoidal speed profile over its total blended length.
         /// </summary>
         public void StartContinuousMove(List<Vector6> waypoints, List<double> blendRadii,
-            double? Speed, double? Accel, double? Decel, bool applyOverride = false)
+            double? Speed, double? Accel, double? Decel, bool applyOverride = false, double programFactor = 1.0, string? profile = null)
         {
             if (IsMoving) return;
             if (_faulted) return;  // no automatic moves while a joint-limit fault is latched
             if (waypoints == null || waypoints.Count < 2) return;
 
-            double lineSpeed = (Speed ?? this.SpeedS) * (applyOverride ? SpeedOverrideFactor : 1.0);
+            double lineSpeed = (Speed ?? this.SpeedS) * (applyOverride ? SpeedOverrideFactor * ProgramSpeedFactor(programFactor) : 1.0);
             double lineAccel = Accel ?? this.AccelS;
             double lineDecel = Decel ?? this.DecelS;
 
@@ -1474,7 +1782,7 @@ namespace Controller.RobotControl
             radii.AddRange(blendRadii);
 
             this.TargetPosition = waypoints[^1];
-            continuousProfiler = new(pts, radii, lineSpeed, lineAccel, lineDecel);
+            continuousProfiler = new(pts, radii, lineSpeed, lineAccel, lineDecel, ResolveProfile(profile));
         }
 
         public void JogJ(Vector6 jogJointDirection, double? Speed, double? Accel, double? Decel)

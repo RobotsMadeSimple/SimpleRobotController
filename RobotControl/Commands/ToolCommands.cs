@@ -45,6 +45,8 @@ internal sealed class ToolCommands
         if (ep.RX.HasValue)          values["RX"]          = ep.RX.Value;
         if (ep.RY.HasValue)          values["RY"]          = ep.RY.Value;
         if (ep.RZ.HasValue)          values["RZ"]          = ep.RZ.Value;
+        if (ep.Model        != null) values["Model"]       = ep.Model;
+        if (ep.Thumbnail    != null) values["Thumbnail"]   = ep.Thumbnail;
         _robot.toolRepo.EditTool(ep.Name, values);
 
         // Keep the active tool name in sync after a rename.

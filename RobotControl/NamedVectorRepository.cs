@@ -84,6 +84,13 @@ public abstract class NamedVectorRepository<TItem, TEntry>
             _items = list
                 .Where(i => !string.IsNullOrWhiteSpace(i.Name))
                 .ToDictionary(i => i.Name!, i => i);
+
+            // Backfill stable identities for items saved before ids existed, then
+            // persist once so the assigned ids stick across restarts.
+            bool backfilled = false;
+            foreach (var item in _items.Values)
+                backfilled |= EnsureIdentity(item, null);
+            if (backfilled) SaveItems();
         }
         catch (Exception ex)
         {
@@ -135,6 +142,16 @@ public abstract class NamedVectorRepository<TItem, TEntry>
 
             if (string.IsNullOrWhiteSpace(item.Name))
                 throw new Exception($"{typeof(TItem).Name} must have a Name");
+
+            // Preserve the existing identity when re-teaching a point of the same
+            // name (so references survive), otherwise assign a fresh one.
+            _items.TryGetValue(item.Name!, out var prior);
+            EnsureIdentity(item, prior);
+
+            // Re-teaching replaces the pose but keeps metadata: carry the prior
+            // description (and any subclass metadata, e.g. a Tool's 3D model) forward
+            // so changing a point's position never wipes the note describing what it's for.
+            if (prior != null) CarryForwardMetadata(item, prior);
 
             _items[item.Name!] = item;
             AppendHistory(item);
@@ -189,10 +206,48 @@ public abstract class NamedVectorRepository<TItem, TEntry>
         }
     }
 
+    /// <summary>
+    /// The item with this stable id, or null. Resolves a step's stored id regardless of the
+    /// item's current name (rename-proof). Prefer this over <see cref="Get"/> for program links;
+    /// Get-by-name stays as a convenience alias (API / human reference).
+    /// </summary>
+    public TItem? GetById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        lock (_lock)
+        {
+            foreach (var item in _items.Values)
+                if (item.Id == id) return item;
+            return null;
+        }
+    }
+
     // ── History ──────────────────────────────────────────────────────────────
 
     /// <summary>Subclass supplies the concrete history-entry wrapper.</summary>
     protected abstract TEntry CreateHistoryEntry(TItem item);
+
+    // ── Stable identity ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Give every item a stable id: keep the prior id when re-teaching/replacing an item of the
+    /// same name (so program-step links survive), otherwise mint a fresh one. Called on create and
+    /// for each item at load (with <paramref name="existing"/> null) to backfill data saved before
+    /// ids existed. Returns true when it assigned an id, so the loader knows to persist the backfill.
+    /// All named vectors (Point, Tool, Local) now carry an id; subclasses may still override.
+    /// </summary>
+    protected virtual bool EnsureIdentity(TItem item, TItem? existing)
+    {
+        if (existing != null && !string.IsNullOrWhiteSpace(existing.Id))
+            item.Id = existing.Id;
+
+        if (string.IsNullOrWhiteSpace(item.Id))
+        {
+            item.Id = Guid.NewGuid().ToString("N");
+            return true;
+        }
+        return false;
+    }
 
     private void AppendHistory(TItem item)
     {
@@ -213,6 +268,16 @@ public abstract class NamedVectorRepository<TItem, TEntry>
     }
 
     // ── Reflection apply ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Carry metadata forward when an item is re-taught (a new pose replaces the old): the base
+    /// preserves the Description so a re-teach never wipes the note. Subclasses override to preserve
+    /// their own metadata too (e.g. ToolRepository keeps the Tool's 3D model). Always call base.
+    /// </summary>
+    protected virtual void CarryForwardMetadata(TItem fresh, TItem prior)
+    {
+        fresh.Description = prior.Description;
+    }
 
     protected void ApplyValues(TItem item, Dictionary<string, object?> values)
     {
@@ -235,6 +300,21 @@ public abstract class NamedVectorRepository<TItem, TEntry>
 
             // Unwrap nullable types before converting
             var targetType = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+
+            // Schemaless JSON members (e.g. a Tool's 3D model) aren't IConvertible — assign the
+            // JsonNode straight through (parsing a JsonElement / string if that's what arrived).
+            if (typeof(System.Text.Json.Nodes.JsonNode).IsAssignableFrom(targetType))
+            {
+                prop.SetValue(item, kvp.Value switch
+                {
+                    System.Text.Json.Nodes.JsonNode node => node.DeepClone(),
+                    JsonElement el                        => System.Text.Json.Nodes.JsonNode.Parse(el.GetRawText()),
+                    string s                              => System.Text.Json.Nodes.JsonNode.Parse(s),
+                    _                                     => null,
+                });
+                continue;
+            }
+
             var converted  = Convert.ChangeType(kvp.Value, targetType);
             prop.SetValue(item, converted);
         }

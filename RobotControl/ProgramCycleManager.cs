@@ -14,6 +14,16 @@ namespace Controller.RobotControl
         private readonly Dictionary<string, ProgramModel> _programs = new();
         private readonly object _lock = new();
 
+        /// <summary>
+        /// Bumped whenever the program LIST or any list-level field changes (membership,
+        /// description, status transition, error/warning, action flags, run count). Live
+        /// per-step progress does NOT bump it — that rides the compact activePrograms block in
+        /// the status broadcast. Mirrors the repo lastXUpdate pattern: the app re-fetches the
+        /// full summary via GetPrograms only when this changes, instead of per-poll.
+        /// </summary>
+        public long LastUpdatedUnixMs { get; private set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        private void Touch() => LastUpdatedUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
         // ── Registration ─────────────────────────────────────────────────────
 
         /// <summary>
@@ -23,7 +33,7 @@ namespace Controller.RobotControl
         /// </summary>
         public void RemoveProgram(string name)
         {
-            lock (_lock) { _programs.Remove(name); }
+            lock (_lock) { if (_programs.Remove(name)) Touch(); }
         }
 
         public void SetAvailablePrograms(List<ProgramUpdateParams> programs)
@@ -47,6 +57,7 @@ namespace Controller.RobotControl
                         };
                     }
                 }
+                Touch();
             }
         }
 
@@ -64,18 +75,32 @@ namespace Controller.RobotControl
                 if (!_programs.TryGetValue(update.ProgramName, out var program))
                     return;
 
+                // Track list-level changes (status transition / error / warning) — these bump
+                // LastUpdatedUnixMs so the app re-fetches the full summary. Per-step progress
+                // (step number, offsets, step description) does NOT bump it; it rides the
+                // compact activePrograms live block instead.
+                bool listLevelChanged = false;
+
                 if (update.ProgramStatus.HasValue)
                 {
                     var incoming        = update.ProgramStatus.Value;
                     var isProgressOnly  = incoming == ProgramStatus.Running || incoming == ProgramStatus.Starting || incoming == ProgramStatus.Finishing;
                     var isTerminal      = program.Status == ProgramStatus.Stopped || program.Status == ProgramStatus.Complete || program.Status == ProgramStatus.Error;
                     if (!isProgressOnly || !isTerminal)
+                    {
+                        if (program.Status != incoming) listLevelChanged = true;
                         program.Status  = incoming;
+                        // A finished run is no longer paused anywhere and can no longer be answered.
+                        if (incoming is ProgramStatus.Complete or ProgramStatus.Error or ProgramStatus.Ready)
+                            listLevelChanged |= ClearPauseAndPrompt(program);
+                    }
                 }
+                if (update.CurrentStepId != null) program.CurrentStepId = update.CurrentStepId;
                 if (update.CurrentStepNumber.HasValue) program.CurrentStepNumber    = update.CurrentStepNumber.Value;
                 if (update.MaxStepCount.HasValue)      program.MaxStepCount         = update.MaxStepCount.Value;
-                if (update.ErrorDescription      != null)  program.ErrorDescription     = update.ErrorDescription;
-                if (update.WarningDescription    != null)  program.WarningDescription   = update.WarningDescription;
+                if (update.ErrorDescription      != null && update.ErrorDescription   != program.ErrorDescription)   { program.ErrorDescription   = update.ErrorDescription;   listLevelChanged = true; }
+                if (update.ErrorCode             != null && update.ErrorCode          != program.ErrorCode)          { program.ErrorCode          = update.ErrorCode;          listLevelChanged = true; }
+                if (update.WarningDescription    != null && update.WarningDescription != program.WarningDescription) { program.WarningDescription = update.WarningDescription; listLevelChanged = true; }
                 if (update.CurrentPointName != null)
                 {
                     program.CurrentPointName = update.CurrentPointName;
@@ -114,7 +139,62 @@ namespace Controller.RobotControl
                         }
                     }
                 }
+
+                if (listLevelChanged) Touch();
             }
+        }
+
+        // ── Debugging and operator prompts (docs/program-language.md §4.2–4.3) ──
+
+        /// <summary>Clears the pause reason/step and the prompt; true when anything was set.</summary>
+        private static bool ClearPauseAndPrompt(ProgramModel p)
+        {
+            bool any = p.PauseReason != null || p.PausedAtStepId != null || p.Prompt != null;
+            p.PauseReason    = null;
+            p.PausedAtStepId = null;
+            p.Prompt         = null;
+            return any;
+        }
+
+        /// <summary>
+        /// Records why a program is paused (<see cref="PauseReasons"/>) and the step it will run
+        /// next; null clears both. Rides the programs summary (a paused program is not in the
+        /// active block), so it bumps <see cref="LastUpdatedUnixMs"/>.
+        /// </summary>
+        public void SetPauseState(string programName, string? reason, string? pausedAtStepId)
+        {
+            lock (_lock)
+            {
+                if (!_programs.TryGetValue(programName, out var p)) return;
+                if (p.PauseReason == reason && p.PausedAtStepId == pausedAtStepId) return;
+                p.PauseReason    = reason;
+                p.PausedAtStepId = pausedAtStepId;
+                Touch();
+            }
+        }
+
+        /// <summary>Publishes (or with null clears) the prompt a program is waiting on.</summary>
+        public void SetPrompt(string programName, ProgramPromptInfo? prompt)
+        {
+            lock (_lock)
+            {
+                if (!_programs.TryGetValue(programName, out var p)) return;
+                if (ReferenceEquals(p.Prompt, prompt)) return;
+                p.Prompt = prompt;
+                Touch();
+            }
+        }
+
+        /// <summary>The prompt a program is waiting on, or null.</summary>
+        public ProgramPromptInfo? GetPrompt(string programName)
+        {
+            lock (_lock) return _programs.TryGetValue(programName, out var p) ? p.Prompt : null;
+        }
+
+        /// <summary>Every published prompt (across programs), for AnswerPrompt to find one by id.</summary>
+        public List<ProgramPromptInfo> GetPrompts()
+        {
+            lock (_lock) return _programs.Values.Where(p => p.Prompt != null).Select(p => p.Prompt!).ToList();
         }
 
         // ── Action flags ─────────────────────────────────────────────────────
@@ -137,6 +217,7 @@ namespace Controller.RobotControl
                     case "Reset": program.Reset = true; break;
                     case "Abort": program.Abort = true; break;
                 }
+                Touch();
             }
         }
 
@@ -152,6 +233,7 @@ namespace Controller.RobotControl
                 if (!_programs.TryGetValue(programName, out var program)) return;
                 program.RunCount++;
                 program.LastStartedUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Touch();
             }
         }
 
@@ -167,7 +249,11 @@ namespace Controller.RobotControl
                 program.MaxStepCount           = maxStepCount;
                 program.CurrentStepDescription = "";
                 program.ErrorDescription       = "";
+                program.ErrorCode              = null;
                 program.WarningDescription     = "";
+                program.CurrentStepId          = null;
+                ClearPauseAndPrompt(program);
+                Touch();
             }
         }
 
@@ -182,7 +268,13 @@ namespace Controller.RobotControl
             {
                 if (!_programs.TryGetValue(programName, out var p)) return;
                 if (p.Status == ProgramStatus.Stopped)
+                {
                     p.Status = ProgramStatus.Running;
+                    // Running again: no longer paused. A prompt stays — Continue re-shows it.
+                    p.PauseReason    = null;
+                    p.PausedAtStepId = null;
+                    Touch();
+                }
             }
         }
 
@@ -195,6 +287,7 @@ namespace Controller.RobotControl
         {
             lock (_lock)
             {
+                bool changed = false;
                 foreach (var (name, maxSteps) in programs)
                 {
                     if (!_programs.TryGetValue(name, out var p)) continue;
@@ -205,8 +298,13 @@ namespace Controller.RobotControl
                     p.MaxStepCount           = maxSteps;
                     p.CurrentStepDescription = "";
                     p.ErrorDescription       = "";
+                    p.ErrorCode              = null;
                     p.WarningDescription     = "";
+                    p.CurrentStepId          = null;
+                    ClearPauseAndPrompt(p);
+                    changed = true;
                 }
+                if (changed) Touch();
             }
         }
 
@@ -221,10 +319,12 @@ namespace Controller.RobotControl
                 if (!_programs.TryGetValue(programName, out var program))
                     return;
 
+                bool any = program.Start || program.Stop || program.Reset || program.Abort;
                 program.Start = false;
                 program.Stop  = false;
                 program.Reset = false;
                 program.Abort = false;
+                if (any) Touch();
             }
         }
 
@@ -249,6 +349,7 @@ namespace Controller.RobotControl
                     runCount               = p.RunCount,
                     lastStartedUnixMs      = p.LastStartedUnixMs,
                     errorDescription       = p.ErrorDescription,
+                    errorCode              = p.ErrorCode,
                     warningDescription     = p.WarningDescription,
                     currentPointName    = p.CurrentPointName,
                     currentOffsetX      = p.CurrentOffsetX,
@@ -263,11 +364,55 @@ namespace Controller.RobotControl
                     currentToolOffsetRX = p.CurrentToolOffsetRX,
                     currentToolOffsetRY = p.CurrentToolOffsetRY,
                     currentToolOffsetRZ = p.CurrentToolOffsetRZ,
+                    currentStepId          = p.CurrentStepId,
+                    pauseReason            = p.PauseReason,
+                    pausedAtStepId         = p.PausedAtStepId,
+                    prompt                 = p.Prompt,
                     start                  = p.Start,
                     stop                   = p.Stop,
                     reset                  = p.Reset,
                     abort                  = p.Abort
                 }).ToList();
+            }
+        }
+
+        /// <summary>
+        /// Compact live progress for programs that are actively running — broadcast every
+        /// status poll so the monitor view stays real-time without re-fetching the full
+        /// summary. Usually 0 or 1 entries. List-level fields (status transitions, run count,
+        /// flags) travel via GetProgramsSummary behind <see cref="LastUpdatedUnixMs"/>.
+        /// </summary>
+        public List<object> GetActivePrograms()
+        {
+            lock (_lock)
+            {
+                return _programs.Values
+                    .Where(p => p.Status == ProgramStatus.Running
+                             || p.Status == ProgramStatus.Starting
+                             || p.Status == ProgramStatus.Finishing)
+                    .Select(p => (object)new
+                    {
+                        name                   = p.Name,
+                        status                 = p.Status.ToString(),
+                        currentStepDescription = p.CurrentStepDescription,
+                        currentStepNumber      = p.CurrentStepNumber,
+                        maxStepCount           = p.MaxStepCount,
+                        currentPointName       = p.CurrentPointName,
+                        currentOffsetX         = p.CurrentOffsetX,
+                        currentOffsetY         = p.CurrentOffsetY,
+                        currentOffsetZ         = p.CurrentOffsetZ,
+                        currentOffsetRX        = p.CurrentOffsetRX,
+                        currentOffsetRY        = p.CurrentOffsetRY,
+                        currentOffsetRZ        = p.CurrentOffsetRZ,
+                        currentToolOffsetX     = p.CurrentToolOffsetX,
+                        currentToolOffsetY     = p.CurrentToolOffsetY,
+                        currentToolOffsetZ     = p.CurrentToolOffsetZ,
+                        currentToolOffsetRX    = p.CurrentToolOffsetRX,
+                        currentToolOffsetRY    = p.CurrentToolOffsetRY,
+                        currentToolOffsetRZ    = p.CurrentToolOffsetRZ,
+                        currentStepId          = p.CurrentStepId,
+                        prompt                 = p.Prompt,
+                    }).ToList();
             }
         }
 

@@ -9,6 +9,12 @@ namespace Controller.RobotControl
         [JsonPropertyName("robotType")]
         public string RobotType { get; set; } = "ASTRO";
 
+        /// <summary>Motor driver board: "STB4100" (default) or "SerialStepper" (an Arduino-class
+        /// board — Anet V1.5, Uno + CNC Shield — running SimpleArduino's StepStreamDriver).
+        /// Read when the controller starts; a change needs a controller restart.</summary>
+        [JsonPropertyName("motionDriver")]
+        public string MotionDriver { get; set; } = "STB4100";
+
         /// <summary>Speed used for all axes during the fast homing approach (mm/s or deg/s).</summary>
         [JsonPropertyName("homingSpeed")]
         public double HomingSpeed { get; set; } = 20;
@@ -67,6 +73,15 @@ namespace Controller.RobotControl
         [JsonPropertyName("m4Direction")]
         public int M4Direction { get; set; } = -1;
 
+        // ── Network ───────────────────────────────────────────────────────────
+
+        /// <summary>Port the controller listens on (WebSocket + HTTP). A <c>--port</c> argument
+        /// overrides it. Requires a restart to take effect.</summary>
+        [JsonPropertyName("port")]
+        public int Port { get; set; } = DefaultPort;
+
+        public const int DefaultPort = 9000;
+
         // ── Network discovery ─────────────────────────────────────────────────
 
         /// <summary>Advertise this robot on the network via mDNS. Requires a restart to take effect.</summary>
@@ -76,8 +91,8 @@ namespace Controller.RobotControl
         // ── IO card visibility ────────────────────────────────────────────────
 
         /// <summary>Show Arduino Nano IO cards in the app.</summary>
-        [JsonPropertyName("enableNanoCards")]
-        public bool EnableNanoCards { get; set; } = true;
+        [JsonPropertyName("enableIoDevices")]
+        public bool EnableIoDevices { get; set; } = true;
 
         /// <summary>Show the USB relay board card in the app.</summary>
         [JsonPropertyName("enableRelayCard")]
@@ -140,6 +155,20 @@ namespace Controller.RobotControl
         [JsonPropertyName("astroJoint4GearRatio")] public double AstroJoint4GearRatio { get; set; } = 10.0;
         /// <summary>CoreXY belt pulley pitch diameter (mm). Linear travel per motor rev = π·PCD.</summary>
         [JsonPropertyName("astroCoreXyPulleyPcdMm")] public double AstroCoreXyPulleyPcdMm { get; set; } = 19.099;
+
+        // ── ASTRO build lengths (3D cell viewer) ──────────────────────────────────────
+        // The built extrusion travel of the J2 column and J3 reach. Only change what the cell
+        // viewer draws (docs/cell-package.md §3.1 "Adjustable axes"); kinematics never read them.
+
+        /// <summary>Vertical (J2 column) travel the robot was built with, mm. Nominal 400.</summary>
+        [JsonPropertyName("astroVerticalTravelMm")] public double AstroVerticalTravelMm { get; set; } = 400;
+        /// <summary>Radial (J3 reach) travel the robot was built with, mm. Nominal 400.</summary>
+        [JsonPropertyName("astroRadialTravelMm")]   public double AstroRadialTravelMm   { get; set; } = 400;
+
+        // ── 3D cell viewer ────────────────────────────────────────────────────────────
+
+        /// <summary>Id of the active cell package (docs/cell-package.md §4); null = none (the built-in robot alone).</summary>
+        [JsonPropertyName("activeCellId")] public string? ActiveCellId { get; set; }
 
         // ── CNC4Axis motor configuration ──────────────────────────────────────────────
 
@@ -260,6 +289,28 @@ namespace Controller.RobotControl
 
         /// <summary>Where spindle/laser on-off is routed (type + pin) from this config.</summary>
         public Gcode.SpindleOutput GcodeSpindle() => new(GcodeSpindleOutputType, GcodeSpindleOutputPin);
+
+        // ── Hardwired e-stop sense input (docs/estop.md) ──────────────────────
+        /// <summary>Where the e-stop input is read and its polarity. Off by default. Read/written by
+        /// GetEstopConfig / SetEstopConfig, kept by ResetRobotConfig.</summary>
+        [JsonPropertyName("estop")] public Safety.EstopConfig Estop { get; set; } = new();
+
+        // ── Motion profile ──────────────────────────────────────────────────────
+        // The speed profile program and point moves run with (MoveL / MoveJ / MoveJoints, blended
+        // paths, Jump legs, MoveC). Jogging and homing always keep the trapezoid. A move step's
+        // own motionProfile overrides this per move.
+
+        /// <summary>"trapezoid" (default — constant-acceleration ramps, the classic behaviour) or
+        /// "scurve" (jerk-limited: acceleration ramps instead of stepping).</summary>
+        [JsonPropertyName("motionProfile")] public string MotionProfile { get; set; } = "trapezoid";
+
+        /// <summary>S-curve smoothness, 1–100 %: the share of each acceleration phase spent ramping
+        /// the acceleration (100 = no constant-acceleration segment). Used when no jerk is set.</summary>
+        [JsonPropertyName("scurveSmoothness")] public double ScurveSmoothness { get; set; } = 50;
+
+        /// <summary>Optional absolute S-curve jerk limit (mm/s³ for linear moves, joint units/s³ for
+        /// joint moves). Null / ≤ 0 = derive the jerk from <see cref="ScurveSmoothness"/>.</summary>
+        [JsonPropertyName("scurveJerk")] public double? ScurveJerk { get; set; }
     }
 
     public static class RobotConfigService
@@ -272,6 +323,9 @@ namespace Controller.RobotControl
             if (config != null)
             {
                 Console.WriteLine("[Config] Loaded robot-config.json");
+                // A file from before a setting existed (e.g. "port") gets it written in, so every
+                // setting is there to edit.
+                if (!FileHasSetting("port")) Save(config);
                 return config;
             }
 
@@ -279,6 +333,23 @@ namespace Controller.RobotControl
             Save(defaults);
             Console.WriteLine("[Config] Created robot-config.json with default values.");
             return defaults;
+        }
+
+        private static bool FileHasSetting(string name)
+        {
+            try { return System.IO.File.ReadAllText(ConfigFilePath).Contains($"\"{name}\""); }
+            catch { return true; }   // unreadable: leave the file alone
+        }
+
+        /// <summary>The port to listen on: a valid <c>--port</c> argument wins, then the config's
+        /// <c>port</c>, then 9000.</summary>
+        public static int ResolvePort(int? cliPort, RobotConfig config)
+        {
+            static bool Valid(int p) => p is > 0 and <= 65535;
+            if (cliPort is { } c && Valid(c)) return c;
+            if (Valid(config.Port)) return config.Port;
+            Console.WriteLine($"[Config] port {config.Port} in robot-config.json is not a valid port, using {RobotConfig.DefaultPort}");
+            return RobotConfig.DefaultPort;
         }
 
         public static void Save(RobotConfig config)

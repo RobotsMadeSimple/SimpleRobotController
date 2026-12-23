@@ -24,18 +24,25 @@ namespace Controller.RobotControl.Execution
     /// snapshot; a program that never mentions a property pays nothing for it. Names are
     /// case-insensitive. Robot reads are the same lock-free snapshots GetStatus uses.
     /// </remarks>
-    internal sealed class RobotPropertySource : IPropertySource
+    internal sealed partial class RobotPropertySource : IPropertySource
     {
         private readonly RobotController? _robot;
         private readonly IProgramRunInfo? _run;
+        private readonly IPropertySource? _plugins;
 
         /// <param name="robot">Null in tests / offline: <c>$robot.*</c> and <c>$aux.*</c> are then unknown.</param>
         /// <param name="run">Null when evaluating outside a program: <c>$program.*</c> reads 0.</param>
-        public RobotPropertySource(RobotController? robot, IProgramRunInfo? run)
+        /// <param name="plugins">Plugin properties (<c>$scale.weight</c>), consulted first — the chain
+        /// is computed → plugin → robot. Null: the robot's <see cref="RobotController.PluginManager"/>
+        /// (read at lookup time), or none without a robot.</param>
+        public RobotPropertySource(RobotController? robot, IProgramRunInfo? run, IPropertySource? plugins = null)
         {
-            _robot = robot;
-            _run   = run;
+            _robot   = robot;
+            _run     = run;
+            _plugins = plugins;
         }
+
+        private IPropertySource? Plugins => _plugins ?? _robot?.PluginManager?.Properties;
 
         private enum Group { Robot, Program, Time }
 
@@ -75,12 +82,18 @@ namespace Controller.RobotControl.Execution
             new("robot.joint2x", "Joint 2 X readout",    "number", Group.Robot, r => r.Kinematics.GetJointAngles().joint2x),
             new("robot.joint2z", "Joint 2 Z readout",    "number", Group.Robot, r => r.Kinematics.GetJointAngles().joint2z),
             new("robot.joint4",  "Joint 4 angle (deg)",  "number", Group.Robot, r => r.Kinematics.GetJointAngles().joint4),
+            new("robot.joint1Referenced", "1 once J1/X is homed or set to a known value",         "boolean", Group.Robot, r => B(r.JointReferenced[0])),
+            new("robot.joint2Referenced", "1 once Horizontal/Y is homed or set to a known value", "boolean", Group.Robot, r => B(r.JointReferenced[1])),
+            new("robot.joint3Referenced", "1 once Vertical/Z is homed or set to a known value",   "boolean", Group.Robot, r => B(r.JointReferenced[2])),
+            new("robot.joint4Referenced", "1 once J4/RZ is homed or set to a known value",        "boolean", Group.Robot, r => B(r.JointReferenced[3])),
 
             new("program.runCount",  "Times this program has been started (this run included)", "number", Group.Program, Program: p => p.RunCount),
             new("program.stepIndex", "Completed top-level steps in this run",   "number", Group.Program, Program: p => p.StepIndex),
             new("program.stepCount", "Total steps in this run",                 "number", Group.Program, Program: p => p.StepCount),
             new("program.elapsedMs", "Milliseconds since this run started",     "number", Group.Program, Program: p => p.ElapsedMs),
             new("program.loopDepth", "Number of loops currently executing",     "number", Group.Program, Program: p => p.LoopDepth),
+            new("program.speedFactor", "This program's Set Speed Factor (percent, 100 = full speed)", "number", Group.Program,
+                Program: p => p is ExecutionContext ctx ? ctx.Motion.SpeedFactorPercent : 100),
 
             new("time.now",       "Unix time in milliseconds",           "number", Group.Time, Time: () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
             new("time.hour",      "Local hour (0–23)",                   "number", Group.Time, Time: () => DateTime.Now.Hour),
@@ -98,7 +111,7 @@ namespace Controller.RobotControl.Execution
 
         /// <summary>The first segment of every property name — a <c>$name.…</c> starting with one of these is a property reference.</summary>
         public static readonly IReadOnlySet<string> Roots =
-            new HashSet<string>(["robot", "program", "time", "aux", "camera"], StringComparer.OrdinalIgnoreCase);
+            new HashSet<string>(["robot", "program", "time", "aux", "camera", "device", "conveyor"], StringComparer.OrdinalIgnoreCase);
 
         public bool TryGet(string name, out double value)
         {
@@ -127,6 +140,17 @@ namespace Controller.RobotControl.Execution
             if (name.StartsWith("camera.", StringComparison.OrdinalIgnoreCase))
                 return TryGetCamera(name, out value);
 
+            if (name.StartsWith("device.", StringComparison.OrdinalIgnoreCase))
+                return TryGetDevice(name, out value);
+
+            if (name.StartsWith("conveyor.", StringComparison.OrdinalIgnoreCase))
+                return TryGetConveyor(name, out value);
+
+            // $<pluginId>.<name>. Plugin ids can never be one of the roots above (manifest
+            // rule), so asking after them is the documented computed → plugin → robot order
+            // without a plugin lookup on every $robot.x read.
+            if (Plugins is { } plugins) return plugins.TryGet(name, out value);
+
             value = 0;
             return false;
         }
@@ -149,6 +173,32 @@ namespace Controller.RobotControl.Execution
 
         private IEnumerable<string> CameraIds() =>
             _robot?.CameraManager?.GetState().Select(s => s.Id) ?? [];
+
+        // $device.<deviceId>.<channel>  — a value a phone/client pushed over /devices/{id}/ingest.
+        // The device id is the first segment (ids never contain dots); the channel is the rest,
+        // so a dotted channel like "accel.x" stays intact.
+        private bool TryGetDevice(string name, out double value)
+        {
+            value = 0;
+            if (_robot?.DeviceManager is not { } mgr) return false;
+            var rest = name["device.".Length..];
+            int dot = rest.IndexOf('.');
+            if (dot <= 0 || dot == rest.Length - 1) return false;
+            return mgr.TryGetChannel(rest[..dot], rest[(dot + 1)..], out value);
+        }
+
+        // $conveyor.<conveyorId>.<prop> — travel, speed, count, inWindow, tracking, part.x, part.id,
+        // latched, picked, missed (docs/conveyor-tracking.md). The id is the first segment; the
+        // property is the rest, so "part.x" stays intact.
+        private bool TryGetConveyor(string name, out double value)
+        {
+            value = 0;
+            if (_robot?.Conveyors is not { } svc) return false;
+            var rest = name["conveyor.".Length..];
+            int dot = rest.IndexOf('.');
+            if (dot <= 0 || dot == rest.Length - 1) return false;
+            return svc.TryGetProperty(rest[..dot], rest[(dot + 1)..], out value);
+        }
 
         // $aux.<deviceId>.<axisIndex>.position  and  $aux.<deviceId>.moving
         private bool TryGetAux(string name, out double value)
@@ -173,6 +223,21 @@ namespace Controller.RobotControl.Execution
             {
                 value = mgr.GetPosition(deviceId, axis);
                 return true;
+            }
+            // Silo role (docs/aux-silo.md): parts left, and whether the lift is homed.
+            if (parts.Length == 4 && int.TryParse(parts[2], out int siloAxis)
+                && mgr.GetAxisConfig(deviceId, siloAxis) is { } siloCfg)
+            {
+                if (parts[3].Equals("siloCount", StringComparison.OrdinalIgnoreCase))
+                {
+                    value = siloCfg.SiloCount;
+                    return true;
+                }
+                if (parts[3].Equals("siloHomed", StringComparison.OrdinalIgnoreCase))
+                {
+                    value = B(mgr.IsSiloHomed(deviceId, siloAxis));
+                    return true;
+                }
             }
             return false;
         }
@@ -199,10 +264,26 @@ namespace Controller.RobotControl.Execution
                     yield return ($"aux.{d.Id}.{a.AxisIndex}.position",
                                   $"Aux '{d.Name}' axis {a.AxisIndex}{(string.IsNullOrEmpty(a.Name) ? "" : $" ({a.Name})")} position (steps)",
                                   "number");
+                foreach (var a in d.Axes.Where(a => a.Role == AuxAxis.AuxAxisRole.Silo))
+                {
+                    yield return ($"aux.{d.Id}.{a.AxisIndex}.siloCount", $"Parts left in silo '{d.Name}' axis {a.AxisIndex}", "number");
+                    yield return ($"aux.{d.Id}.{a.AxisIndex}.siloHomed", $"1 while silo '{d.Name}' axis {a.AxisIndex} is homed", "boolean");
+                }
             }
 
             foreach (var id in CameraIds())
                 yield return ($"camera.{id}.calibrated", $"1 when camera '{id}' has a camera-to-robot calibration", "boolean");
+
+            if (_robot.Conveyors is { } conveyors)
+                foreach (var (id, cname) in conveyors.Ids())
+                    foreach (var (prop, desc, type) in Conveyors.ConveyorService.PropertyNames)
+                        yield return ($"conveyor.{id}.{prop}", $"Conveyor '{cname}': {desc}", type);
+
+            if (_robot.DeviceManager is { } devices)
+                foreach (var (id, channel, unit) in devices.ListChannels())
+                    yield return ($"device.{id}.{channel}",
+                                  string.IsNullOrEmpty(unit) ? $"Phone channel '{channel}'" : $"Phone channel '{channel}' ({unit})",
+                                  "number");
         }
     }
 }

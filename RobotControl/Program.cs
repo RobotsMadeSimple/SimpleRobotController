@@ -10,12 +10,13 @@ class Program
     static void Main(string[] args)
     {
         // ── CLI args: --port <n>  --data <dir> ────────────────────────────────
-        int    port    = 9000;
+        // The port comes from "port" in robot-config.json (default 9000); --port overrides it.
+        int?   cliPort = null;
         string dataDir = AppContext.BaseDirectory;
 
         for (int i = 0; i < args.Length - 1; i++)
         {
-            if (args[i] == "--port" && int.TryParse(args[i + 1], out int p)) port = p;
+            if (args[i] == "--port" && int.TryParse(args[i + 1], out int p)) cliPort = p;
             if (args[i] == "--data") dataDir = Path.GetFullPath(args[i + 1]);
         }
 
@@ -25,7 +26,7 @@ class Program
         Directory.SetCurrentDirectory(dataDir);
 
         Console.WriteLine($"[Boot] Simple Robot Controller {RobotController.Version}");
-        Console.WriteLine($"[Boot] Port: {port}  Data: {dataDir}");
+        Console.WriteLine($"[Boot] Data: {dataDir}");
         Console.WriteLine($"[Boot] OS: {RuntimeInformation.OSDescription}");
         Console.WriteLine($"[Boot] Runtime: {RuntimeInformation.FrameworkDescription}");
 
@@ -37,6 +38,8 @@ class Program
         // ── Controller ────────────────────────────────────────────────────────
         var identity = RobotIdentityService.Load();
         var config   = RobotConfigService.Load();
+        int port     = RobotConfigService.ResolvePort(cliPort, config);
+        Console.WriteLine($"[Boot] Port: {port}{(cliPort == port ? " (--port)" : "")}");
 
         var robot = new RobotController();
         robot.SetIdentity(identity);
@@ -70,6 +73,19 @@ class Program
             lifetime.ApplicationStopping.Register(gcodeTcp.Stop);
         }
 
+        // ── Plugins ───────────────────────────────────────────────────────────
+        // Discovered now, launched once Kestrel is listening (they connect back to
+        // ws://127.0.0.1:<port>/plugin), stopped before the server shuts down.
+        app.MapPluginEndpoints(robot.PluginManager, lifetime.ApplicationStopping);
+        // Plugin expression functions (scale.tare()) — resolved through the live manager at evaluation.
+        ExpressionEvaluator.SetDynamicFunctions(new Controller.RobotControl.Execution.PluginExpressionFunctions(() => robot.PluginManager));
+        try { robot.PluginManager.Discover(); }
+        catch (Exception ex) { Console.WriteLine($"[Plugins] Discovery failed: {ex.Message}"); }
+        lifetime.ApplicationStarted.Register(() => robot.PluginManager.StartAll(ListeningPort(app, port)));
+        lifetime.ApplicationStopping.Register(() => robot.PluginManager.StopAll());
+        // Release serial ports held by generic serial devices on shutdown.
+        lifetime.ApplicationStopping.Register(() => robot.SerialManager.Stop());
+
         // ── mDNS discovery ────────────────────────────────────────────────────
         // Optional: set "enableMdns": false in robot-config.json to run without
         // network discovery (the robot is then only reachable by direct address).
@@ -85,5 +101,15 @@ class Program
         }
 
         app.Run($"http://0.0.0.0:{port}");
+    }
+
+    /// <summary>The port Kestrel actually bound (falls back to the requested one).</summary>
+    private static int ListeningPort(WebApplication app, int requested)
+    {
+        foreach (var url in app.Urls)
+            if (Uri.TryCreate(url.Replace("0.0.0.0", "localhost").Replace("[::]", "localhost").Replace("*", "localhost").Replace("+", "localhost"),
+                              UriKind.Absolute, out var uri) && uri.Port > 0)
+                return uri.Port;
+        return requested;
     }
 }

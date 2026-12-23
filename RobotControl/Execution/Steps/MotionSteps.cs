@@ -18,6 +18,8 @@ namespace Controller.RobotControl.Execution
             r[StepType.SetLocal]       = new SetLocalStep();
             r[StepType.ClearLocal]     = new ClearLocalStep();
             r[StepType.RunHoming]      = new RunHomingStep();
+            r[StepType.SetJointPosition] = new SetJointPositionStep();
+            r[StepType.MoveJoints]     = MoveJointsStep.Instance;
         }
 
         // Effective blend radius for a move: its own override if set, else the program default.
@@ -48,17 +50,36 @@ namespace Controller.RobotControl.Execution
             bool hasToolOffset = MoveTargetResolver.HasToolOffset(step);
 
             // Blended MoveL run: gather consecutive blendable MoveL steps into one
-            // continuous path so the robot rounds the corners instead of stopping.
-            if (step.Type == StepType.MoveL && MotionSteps.EffectivelyBlends(step, ctx) && !hasToolOffset)
+            // continuous path so the robot rounds the corners instead of stopping. A move
+            // with a stop condition never blends — its end point is decided mid-move.
+            // While tracking a conveyor part every move is dispatched on its own (a blended run is
+            // never tracked).
+            bool tracking = ctx.IsTracking;
+            if (step.Type == StepType.MoveL && MotionSteps.EffectivelyBlends(step, ctx) && !hasToolOffset
+                && !MoveStopConditions.HasCondition(step) && !tracking)
             {
                 if (TryDispatchBlendedRun(step, target, frame, ctx) is { } outcome) return outcome;
             }
 
             var ev = ctx.Eval;
             var toolOffset = MoveTargetResolver.ResolveToolOffset(step, ev);
+
+            // Out of reach (no IK solution, or a joint past its soft limit): fail before moving,
+            // with the catchable outOfReach. A MoveL checks its whole line, a MoveJ its end.
+            var unreachable = step.Type == StepType.MoveL
+                ? ctx.FailIfLineUnreachable(step, ctx.LivePosition(), target, toolOffset)
+                : ctx.FailIfUnreachable(step, [target], toolOffset);
+            if (unreachable is { } failed) return failed;
+            // Tracking: the part keeps moving during the move — the end must be reachable where the
+            // belt will have carried it.
+            if (tracking && ctx.FailIfUnreachable(step, [ctx.PredictTrackedEnd(target, ev.OptionalField(step, "speed", step.Speed),
+                                                                              ev.OptionalField(step, "accel", step.Accel))], toolOffset) is { } late)
+                return late;
+
             var cmd = new RobotCommand
             {
                 CommandType = step.Type == StepType.MoveL ? "MoveL" : "MoveJ",
+                Profile     = step.MotionProfile,
                 X  = target.X,
                 Y  = target.Y,
                 Z  = target.Z,
@@ -81,6 +102,7 @@ namespace Controller.RobotControl.Execution
 
             ctx.Motion.Enqueue(cmd);
             ctx.AwaitMove(step, frame);
+            ctx.ArmMoveWatch(step);
             return StepOutcome.Yield;
         }
 
@@ -99,11 +121,17 @@ namespace Controller.RobotControl.Execution
             while (prevBlend && j < steps.Count)
             {
                 var nxt = steps[j];
-                // Only plain MoveL steps without a per-step tool offset can join the path.
-                if (nxt.Type != StepType.MoveL || MoveTargetResolver.HasToolOffset(nxt)) break;
+                // Only plain MoveL steps without a per-step tool offset or a stop condition can
+                // join the path (a watched move must be dispatched on its own).
+                // A disabled move is not part of the path (the executor skips it on its own).
+                if (nxt.Type != StepType.MoveL || !nxt.IsEnabled || MoveTargetResolver.HasToolOffset(nxt)
+                    || MoveStopConditions.HasCondition(nxt)) break;
                 // Resolve relative to the previous waypoint so "current position" moves chain
                 // off where the robot actually ends up, not where the blend started.
-                if (!ctx.ResolveMoveTarget(nxt, out Vector6 t, waypoints[^1])) return StepOutcome.Finished;
+                // A later move whose target does not resolve ends the run before it: the moves
+                // up to it still blend, and it then fails on its own turn (where a Try around
+                // it, or the error message, points at the right step).
+                if (!ctx.TryResolveMoveTarget(nxt, out Vector6 t, out _, waypoints[^1])) break;
                 run.Add(nxt);
                 waypoints.Add(t);
                 // A blend-on move with a zero radius stops here (terminates the run).
@@ -112,6 +140,8 @@ namespace Controller.RobotControl.Execution
             }
 
             if (run.Count < 2) return null; // only one move — nothing to blend
+            // The last move of a run cut short above was meant to blend into the next one; it
+            // now ends the run, so it is an exact stop (radius 0 below) — as at any run end.
 
             // Corner radius at waypoint k comes from the move arriving there; the final
             // waypoint is always an exact stop.
@@ -124,7 +154,11 @@ namespace Controller.RobotControl.Execution
             double? accel = ev.OptionalField(first, "accel", first.Accel);
             double? decel = ev.OptionalField(first, "decel", first.Decel);
 
-            ctx.Motion.StartContinuous(waypoints, radii, speed, accel, decel);
+            // Every corner of the run must be reachable before any of it moves.
+            for (int k = 0; k < run.Count; k++)
+                if (ctx.FailIfUnreachable(run[k], [waypoints[k]]) is { } failed) return failed;
+
+            ctx.Motion.StartContinuous(waypoints, radii, speed, accel, decel, first.MotionProfile);
             ctx.AwaitBlendedRun(run, frame);
             return StepOutcome.Yield;
         }
@@ -142,6 +176,7 @@ namespace Controller.RobotControl.Execution
         public double  ZEnd;
         public string  CmdType  = "MoveL";
         public double? Speed, Accel, Decel;
+        public string? Profile;           // the step's own motionProfile (null = the config's)
 
         public void Reset()
         {
@@ -152,6 +187,7 @@ namespace Controller.RobotControl.Execution
             ZEnd     = 0;
             CmdType  = "MoveL";
             Speed = Accel = Decel = null;
+            Profile  = null;
         }
     }
 
@@ -189,11 +225,33 @@ namespace Controller.RobotControl.Execution
                 jump.Speed    = ev.OptionalField(step, "speed", step.Speed); // override applied in MoveL/MoveJ
                 jump.Accel    = ev.OptionalField(step, "accel", step.Accel);
                 jump.Decel    = ev.OptionalField(step, "decel", step.Decel);
+                jump.Profile  = step.MotionProfile;
+
+                // The lift point, the point above the target and the target itself must all be
+                // reachable before the jump starts (catchable outOfReach otherwise).
+                {
+                    var s0 = jump.StartPos;
+                    var t0 = jump.Target;
+                    if (ctx.FailIfUnreachable(step, [
+                            new Vector6(s0.X, s0.Y, jump.ZStart, s0.RX, s0.RY, s0.RZ),
+                            new Vector6(t0.X, t0.Y, jump.ZEnd,   t0.RX, t0.RY, t0.RZ),
+                            t0]) is { } failed)
+                    {
+                        jump.Reset();
+                        return failed;
+                    }
+                }
+
+                // The stop condition spans every leg: armed once here, evaluated by the
+                // executor until the last leg completes (or the move is stopped).
+                ctx.ArmMoveWatch(step);
 
                 // Blended JumpL: run lift → traverse → lower as one continuous path,
                 // rounding the two apex corners instead of stopping at each leg. (JumpJ's
-                // traverse is a joint move, so it keeps the stepped behaviour for now.)
-                if (step.Type == StepType.JumpL && MotionSteps.EffectivelyBlends(step, ctx))
+                // traverse is a joint move, so it keeps the stepped behaviour for now; a
+                // JumpL with a stop condition takes the stepped path too.)
+                if (step.Type == StepType.JumpL && MotionSteps.EffectivelyBlends(step, ctx)
+                    && !MoveStopConditions.HasCondition(step))
                 {
                     double r = MotionSteps.EffectiveBlendRadius(step, ctx);
                     var s = jump.StartPos;
@@ -203,7 +261,7 @@ namespace Controller.RobotControl.Execution
                     ctx.Motion.StartContinuous(
                         new List<Vector6> { apexUp, apexOver, t },
                         new List<double> { r, r, 0 },   // round both apexes; land exactly on target
-                        jump.Speed, jump.Accel, jump.Decel);
+                        jump.Speed, jump.Accel, jump.Decel, jump.Profile);
                     jump.SubStep = 0;
                     ctx.AwaitMove(step, frame);
                     return StepOutcome.Yield;
@@ -218,6 +276,7 @@ namespace Controller.RobotControl.Execution
                     RX = jump.StartPos.RX, RY = jump.StartPos.RY, RZ = jump.StartPos.RZ,
                     Speed = jump.Speed, Accel = jump.Accel, Decel = jump.Decel,
                     ApplySpeedOverride = true,
+                    Profile = jump.Profile,
                 });
                 ctx.Motion.AwaitingMove = true;
                 ctx.Progress.StepStarted(step);
@@ -233,6 +292,7 @@ namespace Controller.RobotControl.Execution
                     RX = jump.Target.RX, RY = jump.Target.RY, RZ = jump.Target.RZ,
                     Speed = jump.Speed, Accel = jump.Accel, Decel = jump.Decel,
                     ApplySpeedOverride = true,
+                    Profile = jump.Profile,
                 });
                 jump.SubStep = 2;
                 ctx.Motion.AwaitingMove = true;
@@ -248,6 +308,7 @@ namespace Controller.RobotControl.Execution
                     RX = jump.Target.RX, RY = jump.Target.RY, RZ = jump.Target.RZ,
                     Speed = jump.Speed, Accel = jump.Accel, Decel = jump.Decel,
                     ApplySpeedOverride = true,
+                    Profile = jump.Profile,
                 });
                 jump.SubStep = 3;
                 ctx.Motion.AwaitingMove = true;
@@ -288,6 +349,7 @@ namespace Controller.RobotControl.Execution
             {
                 var ev       = ctx.Eval;
                 var start    = ctx.LivePosition();
+                ctx.StampTrackingPlan(); // tracking: the strokes ride on the part from here
                 double dist  = ev.EvalField(step, "threadDistance",  step.ThreadDistance  ?? 0);
                 double pitch = ev.EvalField(step, "threadPitch",     step.ThreadPitch     ?? 1);
                 bool   peck  = step.ThreadPeck ?? false;
@@ -397,7 +459,24 @@ namespace Controller.RobotControl.Execution
     {
         public StepOutcome Execute(ProgramStep step, StepListFrame frame, ExecutionContext ctx)
         {
-            ctx.Controller.ApplyTool(step.ToolName);
+            // Resolve by stable id first (rename-proof), fall back to the stored name. Applying by
+            // the resolved tool's current name keeps ApplyTool as the single apply primitive.
+            var tool = ctx.Controller.toolRepo.GetById(step.ToolId);
+            ctx.Controller.ApplyTool(tool?.Name ?? step.ToolName);
+            return StepOutcome.Advance;
+        }
+    }
+
+    // Declares one joint to be at a known value (manual homing of a single joint) — no motion.
+    // The value is a literal with optional runtime expression override ("jointValue"), so an
+    // external reading captured by an earlier step can drive it. Posted to the motion thread,
+    // which drains control actions before queued moves, so a following move sees the new pose.
+    internal sealed class SetJointPositionStep : IStepHandler
+    {
+        public StepOutcome Execute(ProgramStep step, StepListFrame frame, ExecutionContext ctx)
+        {
+            double value = ctx.Eval.EvalField(step, "jointValue", step.JointValue ?? 0);
+            ctx.Controller.RequestSetJointPosition(step.JointIndex, value);
             return StepOutcome.Advance;
         }
     }
@@ -406,14 +485,17 @@ namespace Controller.RobotControl.Execution
     {
         public StepOutcome Execute(ProgramStep step, StepListFrame frame, ExecutionContext ctx)
         {
-            if (string.IsNullOrEmpty(step.LocalName))
+            // No id and no name → clear the active local. Otherwise resolve by stable id first,
+            // falling back to the stored name (rename-proof link).
+            if (string.IsNullOrEmpty(step.LocalId) && string.IsNullOrEmpty(step.LocalName))
             {
                 ctx.ActiveLocal = null;
             }
             else
             {
-                var local = ctx.Locals.Get(step.LocalName);
-                if (local is null) return ctx.Finish(ProgramStatus.Error, $"Local not found: {step.LocalName}");
+                var local = ctx.Locals.GetById(step.LocalId)
+                    ?? (string.IsNullOrEmpty(step.LocalName) ? null : ctx.Locals.Get(step.LocalName));
+                if (local is null) return ctx.Finish(ProgramStatus.Error, $"Local not found: {step.LocalName ?? step.LocalId}");
                 ctx.ActiveLocal = new Vector6(local.X, local.Y, local.Z, local.RX, local.RY, local.RZ);
             }
             return StepOutcome.Advance;

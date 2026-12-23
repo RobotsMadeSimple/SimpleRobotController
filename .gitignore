@@ -272,6 +272,9 @@ Generated_Code/
 # because we have git ;-)
 _UpgradeReport_Files/
 Backup*/
+# ...but RobotControl/Backup/ is real source (the backup/restore service), not a VS upgrade folder.
+!RobotControl/Backup/
+!RobotControl/Backup/**
 UpgradeLog*.XML
 UpgradeLog*.htm
 ServiceFabricBackup/
@@ -438,3 +441,11 @@ local-data/
 restart-controller.cmd
 restart-controller.sh
 restart-controller.log
+
+# Python SDK dev venv / caches
+.venv-sdk/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+examples/dotnet/DemoScale/dist/
+plugins-sdk/python/build/

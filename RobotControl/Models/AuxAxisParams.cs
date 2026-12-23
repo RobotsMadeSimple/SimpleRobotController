@@ -54,6 +54,40 @@ public class SetAuxAxisConfigParams
     public AuxAxis.AuxAxisType AxisType { get; set; } = AuxAxis.AuxAxisType.Unconfigured;
     [JsonPropertyName("gearRatio")]      public double GearRatio      { get; set; } = 1.0;
     [JsonPropertyName("mmPerRev")]       public double MmPerRev       { get; set; } = 0.0;
+    [JsonPropertyName("role"), JsonConverter(typeof(AuxAxis.AuxAxisRoleJsonConverter))]
+    public AuxAxis.AuxAxisRole Role { get; set; } = AuxAxis.AuxAxisRole.Generic;
+    [JsonPropertyName("actionDistance")] public double ActionDistance { get; set; } = 0.0;
+    [JsonPropertyName("actionVelocity")] public double ActionVelocity { get; set; } = 0.0;
+    [JsonPropertyName("gripperOpenMm")]   public double GripperOpenMm   { get; set; } = 0.0;
+    [JsonPropertyName("gripperClosedMm")] public double GripperClosedMm { get; set; } = 0.0;
+    [JsonPropertyName("gripperOpenTimeSec")]  public double GripperOpenTimeSec  { get; set; } = 0.0;
+    [JsonPropertyName("gripperCloseTimeSec")] public double GripperCloseTimeSec { get; set; } = 0.0;
+    [JsonPropertyName("gripperAccel")]        public double GripperAccel        { get; set; } = 0.0;
+    [JsonPropertyName("gripperOverTravelMm")] public double GripperOverTravelMm { get; set; } = 0.0;
+    // Silo geometry (docs/aux-silo.md). Null (left out) = keep the stored value, so a client that
+    // predates the Silo role never wipes it. siloCount is not set here — use SiloAction SetCount.
+    [JsonPropertyName("siloPitchMm")]          public double? SiloPitchMm          { get; set; }
+    [JsonPropertyName("siloCapacity")]         public int?    SiloCapacity         { get; set; }
+    [JsonPropertyName("siloClearanceMm")]      public double? SiloClearanceMm      { get; set; }
+    [JsonPropertyName("siloHomeOverTravelMm")] public double? SiloHomeOverTravelMm { get; set; }
+    [JsonPropertyName("siloHomeSpeed")]        public double? SiloHomeSpeed        { get; set; }
+}
+
+/// <summary>SiloAction (docs/aux-silo.md): action = Home | Present | Refill | SetCount; count for SetCount.</summary>
+public class SiloActionParams
+{
+    [JsonPropertyName("deviceId")] public string DeviceId { get; set; } = "";
+    [JsonPropertyName("axis")]     public int    Axis     { get; set; }
+    [JsonPropertyName("action")]   public string Action   { get; set; } = "";
+    [JsonPropertyName("count")]    public int?   Count    { get; set; }
+}
+
+public class SetAuxPositionParams
+{
+    [JsonPropertyName("deviceId")] public string DeviceId { get; set; } = "AUX_STEPPER_001";
+    [JsonPropertyName("axis")]     public int    Axis     { get; set; }
+    /// <summary>Tracked step position to declare (0 clears / zeroes the axis).</summary>
+    [JsonPropertyName("steps")]    public long   Steps    { get; set; }
 }
 
 

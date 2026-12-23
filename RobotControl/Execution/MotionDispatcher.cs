@@ -26,9 +26,50 @@ namespace Controller.RobotControl.Execution
         /// <summary>An aux indexed move with WaitForDone=true is in progress.</summary>
         public bool AwaitingAux { get; set; }
         public ProgramStep? PendingAuxStep { get; set; }
+        /// <summary>Run once when the awaited aux move finishes, before the step is reported complete
+        /// (a silo zeroes after its home move, counts a part after Present). Dropped with the wait.</summary>
+        public Action? PendingAuxCompletion { get; set; }
 
         /// <summary>Program default blend radius (set by SetBlendRadius); per-move BlendRadius overrides it.</summary>
         public double DefaultBlendRadius { get; set; }
+
+        /// <summary>
+        /// The program's SetSpeedFactor, in percent (1–100; 100 = no change). Stamped on every
+        /// program move dispatched from here (blended runs and resumed moves too), where the
+        /// motion thread multiplies it into the operator override. Back to 100 on
+        /// <see cref="Reset"/> — every start, finish and reset of a run.
+        /// </summary>
+        public double SpeedFactorPercent
+        {
+            get => _speedFactorPercent;
+            set => _speedFactorPercent = double.IsFinite(value) ? Math.Clamp(value, 1, 100) : 100;
+        }
+        private double _speedFactorPercent = 100;
+
+        private double SpeedFactor => _speedFactorPercent / 100.0;
+
+        /// <summary>
+        /// Conveyor tracking: the belt travel at which the last move target was resolved in the
+        /// tracked part's frame (null = not tracking). Stamped on every MoveL / MoveJ dispatched
+        /// from here as <see cref="RobotCommand.TrackTravel"/> — a Jump's later legs too, which were
+        /// resolved together with its target.
+        /// </summary>
+        public double? PlanTravel { get; set; }
+
+        // ── Stop-condition watch ──────────────────────────────────────────────
+
+        /// <summary>
+        /// The stop condition of the move in flight (robot or aux), or null. Armed when the
+        /// move step dispatches, evaluated every tick by the executor, cleared when the move
+        /// completes. One slot is enough: a robot move and an aux move are never awaited at once.
+        /// </summary>
+        public MoveWatch? Watch { get; private set; }
+
+        /// <summary>Arms <paramref name="watch"/> for the move being dispatched (null = none).</summary>
+        public void ArmWatch(MoveWatch? watch) => Watch = watch;
+
+        /// <summary>The watched move completed (or the run ended): nothing to evaluate any more.</summary>
+        public void ClearWatch() => Watch = null;
 
         // ── Pause/resume snapshot ─────────────────────────────────────────────
         // The last dispatched motion, remembered so a user Stop can pause the
@@ -42,12 +83,14 @@ namespace Controller.RobotControl.Execution
         private List<double>?  _lastRunRadii;
         private Vector6?       _lastRunStart;        // robot position when the run was dispatched
         private double? _lastRunSpeed, _lastRunAccel, _lastRunDecel;
+        private string? _lastRunProfile;                // the run's own motionProfile (null = config)
         // Captured at Stop() for Resume() to re-dispatch:
         private RobotCommand?      _resumeCommand;
         private List<Vector6>?     _resumeRunWaypoints;
         private List<double>?      _resumeRunRadii;
         private ProgramStep?       _resumePendingStep;
         private List<ProgramStep>? _resumePendingSteps;
+        private MoveWatch?         _resumeWatch;        // the interrupted move's stop condition, Fired state included
 
         /// <summary>
         /// Set by Resume() (WebSocket thread, under the executor lock); consumed by Update()
@@ -67,6 +110,9 @@ namespace Controller.RobotControl.Execution
             _lastRunWaypoints  = null;
             _lastRunRadii      = null;
             _lastRunStart      = null;
+            if (cmd.ApplySpeedOverride) cmd.SpeedFactor = SpeedFactor;
+            if (PlanTravel is { } travel && cmd.CommandType is "MoveL" or "MoveJ" && _controller.Conveyors?.Tracking != null)
+                cmd.TrackTravel ??= travel;
             _controller.QueuedCommands.Enqueue(cmd);
         }
 
@@ -78,7 +124,7 @@ namespace Controller.RobotControl.Execution
         /// can resume the remainder of the path.
         /// </summary>
         public void StartContinuous(List<Vector6> waypoints, List<double> radii,
-            double? speed, double? accel, double? decel)
+            double? speed, double? accel, double? decel, string? profile = null)
         {
             _lastRunWaypoints  = waypoints;
             _lastRunRadii      = radii;
@@ -86,6 +132,7 @@ namespace Controller.RobotControl.Execution
             _lastRunSpeed      = speed;
             _lastRunAccel      = accel;
             _lastRunDecel      = decel;
+            _lastRunProfile    = profile;
             _lastMotionCommand = null;
             // Enqueue rather than calling StartContinuousMove directly: the blended
             // path must be started on the motion thread (which owns continuousProfiler),
@@ -99,6 +146,8 @@ namespace Controller.RobotControl.Execution
                 Accel              = accel,
                 Decel              = decel,
                 ApplySpeedOverride = true,
+                SpeedFactor        = SpeedFactor,
+                Profile            = profile,
             });
         }
 
@@ -121,8 +170,16 @@ namespace Controller.RobotControl.Execution
             _resumeRunRadii     = null;
             _resumePendingStep  = null;
             _resumePendingSteps = null;
+            _resumeWatch        = null;
             if (AwaitingMove)
             {
+                // The stop condition travels with the move (a fired record-mode watch must not
+                // fire again after Continue). An aux watch is left armed with its aux wait.
+                if (Watch is { IsAux: false } w)
+                {
+                    _resumeWatch = w;
+                    Watch        = null;
+                }
                 if (_lastRunWaypoints is { Count: > 0 })
                 {
                     // Continuous (blended) path: find the segment the robot
@@ -162,9 +219,10 @@ namespace Controller.RobotControl.Execution
             if (_resumeRunWaypoints is { Count: > 0 })
             {
                 StartContinuous(_resumeRunWaypoints, _resumeRunRadii!,
-                    _lastRunSpeed, _lastRunAccel, _lastRunDecel);
+                    _lastRunSpeed, _lastRunAccel, _lastRunDecel, _lastRunProfile);
                 PendingStep  = _resumePendingStep;
                 PendingSteps = _resumePendingSteps;
+                Watch        = _resumeWatch;
                 AwaitingMove = true;
             }
             else if (_resumeCommand != null)
@@ -172,6 +230,7 @@ namespace Controller.RobotControl.Execution
                 Enqueue(_resumeCommand);
                 PendingStep  = _resumePendingStep;
                 PendingSteps = _resumePendingSteps;
+                Watch        = _resumeWatch;
                 AwaitingMove = true;
             }
             _resumeCommand      = null;
@@ -179,6 +238,7 @@ namespace Controller.RobotControl.Execution
             _resumeRunRadii     = null;
             _resumePendingStep  = null;
             _resumePendingSteps = null;
+            _resumeWatch        = null;
         }
 
         /// <summary>A PauseProgram step: drop the move and aux waits (blended-run steps are kept).</summary>
@@ -188,29 +248,37 @@ namespace Controller.RobotControl.Execution
             PendingStep    = null;
             AwaitingAux    = false;
             PendingAuxStep = null;
+            PendingAuxCompletion = null;
+            Watch          = null; // nothing is awaited any more, so nothing to watch
         }
 
         /// <summary>Back to idle for a new run.</summary>
         public void Reset()
         {
             DefaultBlendRadius    = 0;
+            SpeedFactorPercent    = 100;
+            PlanTravel            = null;
 
             AwaitingMove          = false;
             PendingStep           = null;
             PendingSteps          = null;
             AwaitingAux           = false;
             PendingAuxStep        = null;
+            PendingAuxCompletion  = null;
+            Watch                 = null;
 
             _lastMotionCommand    = null;
             _lastRunWaypoints     = null;
             _lastRunRadii         = null;
             _lastRunStart         = null;
             _lastRunSpeed = _lastRunAccel = _lastRunDecel = null;
+            _lastRunProfile       = null;
             _resumeCommand        = null;
             _resumeRunWaypoints   = null;
             _resumeRunRadii       = null;
             _resumePendingStep    = null;
             _resumePendingSteps   = null;
+            _resumeWatch          = null;
             ResumeDispatchPending = false;
         }
     }
