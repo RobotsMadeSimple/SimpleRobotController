@@ -25,7 +25,14 @@ All motion steps are **skipped in background programs**.
 MoveJ Home
 MoveL Approach
 MoveL Pick1, speed=50
+MoveL x=250, y=40, z=120          # a position written out
+MoveL z=80                        # only z changes
+MoveL $pick                       # a point variable
 ```
+
+A position written out is in the active local frame. An axis you leave out keeps its current value.
+In a Jump, `z=` is the lift height, so the position goes in parentheses:
+`JumpL (x=250, y=40, z=120), z=200`.
 
 ## Speed, acceleration and deceleration
 
@@ -75,8 +82,8 @@ inverse kinematics (RAPID `MoveAbsJ`). Joints follow the robot's joint-limit lay
 rotation (°); on a CNC they are X, Y, Z and RZ. A joint left empty keeps its current value.
 
 ```srs
-var home: list record
-SavePosition $home, source=joints               # capture the joints here: {j1, j2, j3, j4}
+var $home: list[record]
+$home.append(hereJoints)                       # capture the joints here: {j1, j2, j3, j4}
 MoveJoints j1=90, j2=250, j3=120, j4=0, speed=50
 MoveJoints $home[0], j4=45                      # a saved joints value, one joint changed
 MoveJoints (jointsOf("Pick1"))                  # the joints that reach a saved point
@@ -145,8 +152,8 @@ Move Linear, Move Joint, the Jumps, Aux Move and Gripper can watch a **condition
 The common case is "move with force": press down until a load cell reads a limit.
 
 ```srs
-var hit = 0
-var touch: list point
+var $hit = 0
+var $touch: list[point]
 MoveL Pick1, offset=(z=-10), until=$io.Arduino_Nano.Load_Cell >= 2000, untilFlag=$hit
 MoveL Pick1, offset=(z=-10), until=$stb.in2, untilMode=record, untilPos=$touch
 ```
@@ -160,6 +167,61 @@ MoveL Pick1, offset=(z=-10), until=$stb.in2, untilMode=record, untilPos=$touch
 | `untilFlag=$v` | 1 if the condition fired during the move, else 0. |
 
 On a Jump the watch spans all three legs; in stop mode the remaining legs are skipped.
+
+## G-code
+
+A G-code file from a CAM program runs as a program of its own, or as a step in a larger one. To make
+one, tap **New Program** and pick **G-code program**, then load a file or add steps. Each step is one
+line of the G-code; switch from **Blocks** to **Text** to type or paste it instead. The page checks the
+code as you go and draws the path in 3D. Press play to see the robot run it in the picture; the real
+robot does not move. To run a file as part of a larger program, add a
+**G-code Program** step.
+
+```srs
+GcodeProgram "bracket.nc", local=Fixture1
+```
+
+**The zero.** The file's X0 Y0 Z0 can be the robot's own zero, a local frame, or wherever the tool is
+when the G-code starts (`zero=current`). A local frame taught on the fixture is the one to use for
+work that repeats: teach it once and every file made for that fixture runs in the right place. Turn
+the frame and the path turns with it.
+
+**The check.** The robot reads the whole file before it moves. A code it does not support
+stops the program with the line number and nothing moves. A point it cannot reach is found when the
+program gets to it, as in any program: the robot stops there with `outOfReach`.
+
+| Codes | What they do |
+|---|---|
+| `G0` `G1` `G2` `G3` | Rapid move, straight move, clockwise and counter-clockwise arc |
+| `G4 P…` | Wait, in seconds |
+| `G17` `G18` `G19` | Arc plane |
+| `G20` `G21` | Inches, millimetres |
+| `G28` | Home the robot |
+| `G90` `G91` `G92` | Absolute positions, relative positions, set the current position |
+| `M0` `M1` | Pause |
+| `M3` `M4` `M5` | Spindle or laser on, on, off |
+| `M7` `M8` `M9` | Coolant or torch on, on, off |
+| `M6` | Ask for a tool change (the first one is skipped) |
+| `M2` `M30` | End |
+
+Drilling cycles, cutter compensation in the control, and work offsets other than `G54` are not
+supported. Turn them off in the CAM program's post processor.
+
+**Speed and corners.** `F` is in units per minute. Moves run on into each other when the corner
+between them is 30° or less, so curves made of short lines are smooth. Sharper corners are reached
+exactly, with a stop.
+
+**The A axis.** `A` turns the tool unless the program's **A Axis** says something else: joint 4 as an
+axis of its own (`a=joint4`), or an auxiliary axis (`a=aux`) such as a turntable or a rail. It moves
+together with the robot.
+
+The [G-code manual](#gcode) covers all of this in more detail.
+
+**Spindle or laser.** Choose the output under Robot › Configure › G-code. It switches off whenever the
+program stops, and back on when you continue.
+
+**Coolant or torch.** `M7` and `M9` switch a second output in the same way. Many machines have a
+welding torch or a pump wired there instead of coolant; the output does whatever you connect to it.
 
 ## Homing and manual homing
 
@@ -180,6 +242,7 @@ end
 | `pointNotFound` | yes | A template or list target names no saved point. |
 | `arcDegenerate` | yes | Move Arc points on one line. |
 | `outOfReach` | yes | Checked before the move: the target has no inverse kinematics solution, or a joint would be outside its soft limits. |
+| `gcodeInvalid` | yes | A G-code file is missing, or has a line that is not supported. |
 | `motionFault` | no | The motion system reports a fault. |
 | `jointLimit` | no | A joint crosses its soft limit while the robot is moving. |
 | `driverDisconnected` | no | The motor driver is not connected. |

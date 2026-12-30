@@ -38,7 +38,7 @@ namespace Controller.RobotControl.Serial
         /// <summary>True when the board reported its capability set (fw 1.1.0+); false for legacy boards.</summary>
         public bool IsKnown => Capabilities != null;
 
-        /// <summary>Board variant the firmware was built for (<c>board=</c> field, e.g. "uno" / "anet"),
+        /// <summary>Board variant the firmware was built for (<c>board=</c> field, e.g. "uno"),
         /// or null when the firmware does not say.</summary>
         public string? Board { get; }
 

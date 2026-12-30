@@ -98,6 +98,7 @@ internal sealed class StepsRig : IDisposable
         var got = new List<RobotCommand>();
         while (Robot.QueuedCommands.TryDequeue(out var cmd)) got.Add(cmd);
         Dispatched.AddRange(got);
+        Robot.ApplyJoint4Use();
         return got;
     }
 

@@ -132,11 +132,22 @@ namespace Controller.RobotControl.Execution
         /// <summary>A program-local scalar only — globals are not consulted.</summary>
         public bool TryGetLocal(string name, out double value) => _variables.TryGetValue(name, out value);
 
+        /// <summary>
+        /// Writes a list. A Point variable stays one: it takes the first element, and keeps its pose
+        /// when there is none (a vision result with no points, say).
+        /// </summary>
         public void SetList(string name, ListVar list)
         {
             RefuseComputedWrite(name);
+            bool single = _listVariables.TryGetValue(name, out var old) ? old.Single : list.Single;
+            if (single && list.Count == 0) return;
+            if (single != list.Single || (single && list.Count > 1))
+                list = new ListVar { ElementType = list.ElementType, Single = single, Items = single ? [list.Items[0]] : list.Items };
             _listVariables[name] = list;
         }
+
+        /// <summary>Whether <paramref name="name"/> is a Point variable (one pose, not a list).</summary>
+        public bool IsPoint(string name) => _listVariables.TryGetValue(name, out var l) && l.Single;
 
         /// <summary>Clears all program variables (and their registrations). Image revisions survive.</summary>
         public void Clear()
@@ -164,12 +175,28 @@ namespace Controller.RobotControl.Execution
         /// </summary>
         public void Set(string name, double value)
         {
+            if (TrySetAxis(name, value)) return;
             RefuseComputedWrite(name);
             Version++;
             if (_globalVarNames.Contains(name) && _globalVars != null)
                 _globalVars.Set(name, value);
             else
                 _variables[name] = value;
+        }
+
+        /// <summary><c>p.z</c> with <c>p</c> a Point variable: writes that axis.</summary>
+        private bool TrySetAxis(string name, double value)
+        {
+            int dot = name.IndexOf('.');
+            if (dot <= 0 || !ListVar.IsAxis(name[(dot + 1)..])) return false;
+            var point = name[..dot];
+            if (!_listVariables.TryGetValue(point, out var list) || !list.Single) return false;
+            // A copy: the declared element belongs to the program definition.
+            var pose = new ObjectRecord();
+            foreach (var (k, v) in list.Items[0]) pose[k] = v;
+            pose[name[(dot + 1)..].ToLowerInvariant()] = value;
+            _listVariables[point] = new ListVar { ElementType = list.ElementType, Single = true, Items = [pose] };
+            return true;
         }
 
         /// <summary>
@@ -320,7 +347,21 @@ namespace Controller.RobotControl.Execution
                 // Lists of every element type, including ones saved before the list types
                 // were unified — ToListVar folds the legacy points/objects/values fields in.
                 if (v.ToListVar() is { } declaredList)
+                {
+                    // A persistent point is kept as six numbers, one per axis ("name.x").
+                    if (declaredList.Single && isPersistent)
+                    {
+                        var key = persistPrefix + v.Name + ".";
+                        if (savedPersistent.ContainsKey(key + "x"))
+                        {
+                            var pose = new ObjectRecord();
+                            foreach (var axis in PointAxes) pose[axis] = savedPersistent.TryGetValue(key + axis, out var sv) ? sv : 0;
+                            declaredList = new ListVar { ElementType = ListElementType.Point, Single = true, Items = [pose] };
+                        }
+                        _persistentVarOwners[v.Name] = program.Id ?? "";
+                    }
                     _listVariables[v.Name] = declaredList;
+                }
                 else if (v.IsStopwatch == true)
                 {
                     _stopwatches[v.Name] = new StopwatchEntry { Running = false, AccumMs = 0, StartTick = 0 };
@@ -420,6 +461,7 @@ namespace Controller.RobotControl.Execution
         private static ListVar CloneList(ListVar l) => new()
         {
             ElementType = l.ElementType,
+            Single = l.Single,
             Items = l.Items.ConvertAll(r =>
             {
                 var c = new ObjectRecord();
@@ -502,6 +544,8 @@ namespace Controller.RobotControl.Execution
             return v.IsBoolean == true ? (result != 0 ? 1 : 0) : result;
         }
 
+        private static readonly string[] PointAxes = ["x", "y", "z", "rx", "ry", "rz"];
+
         /// <summary>Writes every persistent variable's current value back to disk.</summary>
         public void SavePersistent()
         {
@@ -512,6 +556,13 @@ namespace Controller.RobotControl.Execution
                 // Saved under the id of the program that declared it (a routine's own id for
                 // routine variables) — the same key Initialize loads it from.
                 var prefix = string.IsNullOrEmpty(ownerId) ? "" : ownerId + ":";
+                if (_listVariables.TryGetValue(name, out var list))
+                {
+                    if (!list.Single) continue;
+                    foreach (var axis in PointAxes)
+                        existing[prefix + name + "." + axis] = list.Items[0].TryGetValue(axis, out var a) ? a : 0;
+                    continue;
+                }
                 var val = _globalVarNames.Contains(name) && _globalVars != null && _globalVars.TryGet(name, out var gv)
                     ? gv
                     : _variables.TryGetValue(name, out var v) ? v : 0;
@@ -590,6 +641,17 @@ namespace Controller.RobotControl.Execution
                 if (v.IsComputed == true)
                 {
                     result.Add((v.Name, EvaluateComputedOrNaN(v.Name), v.IsBoolean == true));
+                    continue;
+                }
+                // A point shows as one value per axis; a tilt of 0 is left out.
+                if (_listVariables.TryGetValue(v.Name, out var pt) && pt.Single)
+                {
+                    foreach (var axis in PointAxes)
+                    {
+                        double a = pt.Items[0].TryGetValue(axis, out var av) ? av : 0;
+                        if (axis is "rx" or "ry" && a == 0) continue;
+                        result.Add(($"{v.Name}.{axis}", a, false));
+                    }
                     continue;
                 }
                 // Non-scalar types are not supported in numeric display. The legacy list
@@ -792,7 +854,7 @@ namespace Controller.RobotControl.Execution
                     if (_stringVariables.TryGetValue(name, out var strVal))
                         return strVal;
                     if (_listVariables.TryGetValue(name, out var bare))
-                        return bare.Describe();
+                        return bare.Single ? FormatPoint(bare.Items[0].ToPoint()) : bare.Describe();
                     // A computed variable: its formula's result now. A failing formula leaves the
                     // reference as written, like any other unresolvable name in text.
                     try

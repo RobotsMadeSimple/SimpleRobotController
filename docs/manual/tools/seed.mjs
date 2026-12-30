@@ -33,6 +33,9 @@ check("tool", await cmd("CreateTool", { name: "Probe", x: 12, y: 0, z: 60, rx: 0
 check("local", await cmd("CreateLocal", { name: "Fixture1", x: 220, y: -60, z: 10, rx: 0, ry: 0, rz: 15, description: "Work fixture" }));
 check("grid", await cmd("SaveGrid", { id: "grid-tray", name: "Tray", basePointName: "TrayOrigin", rowOffsetX: 30, rowOffsetY: 0, rowOffsetZ: 0, colOffsetX: 0, colOffsetY: 30, colOffsetZ: 0, rowCount: 3, colCount: 4, rotation: 0 }));
 check("stack", await cmd("SaveStack", { id: "stack-bins", name: "Bins", basePointName: "BinBase", offsetX: 0, offsetY: 0, offsetZ: 12, maxCount: 5 }));
+// The examples weigh with $io.Arduino_Nano.Load_Cell.
+check("load cell", await cmd("ConfigureLoadCell", { deviceId: "ROBOT_NANO_001", dtPin: 10, sckPin: 11, unit: "g" }));
+check("load cell name", await cmd("RenameIoPin", { deviceId: "ROBOT_NANO_001", pin: 10, name: "Load Cell" }));
 const listCams = async () => { const r = (await cmd("GetCameras")).cameras ?? []; const l = typeof r === "string" ? JSON.parse(r) : r; return Array.isArray(l) ? l : []; };
 const tops = (await listCams()).filter(c => c.name === "Top Camera");
 for (const extra of tops.slice(1)) await cmd("RemoveCamera", { id: extra.id });

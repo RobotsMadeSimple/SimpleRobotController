@@ -28,7 +28,64 @@ namespace Controller.RobotControl.Execution
             return ctx.ActiveLocal is { } local ? LocalFrame.Inverse(local, world) : world;
         }
 
+        /// <summary>
+        /// What a Point variable is assigned: <c>here</c> (the current position in the program's frame), <c>lastTarget</c>,
+        /// a point variable or list element (<c>$p</c>, <c>$pts[$i]</c>), <c>poseOf(…)</c>, or a saved
+        /// point by name (a template).
+        /// </summary>
+        internal static bool TryPointValue(string text, ExecutionContext ctx, out Vector6 point, out string error)
+        {
+            error = "";
+            var t = text.Trim();
+            if (HereWord.TryParse(t, out var source))
+            {
+                point = Vector6.Zero;
+                if (source == SavePositionStep.JointsSource) { error = "joint values are not a position — a point takes here or lastTarget"; return false; }
+                point = ProgramPose(ctx, source);
+                return true;
+            }
+            if (ExpressionEvaluator.TryParse(t, out _) && ctx.Eval.TryEvaluateValue(t, out var v, out var kind))
+            {
+                if (kind is "pose" or nameof(ListElementType.Point))
+                {
+                    var p = v.ToPoint();
+                    point = new Vector6(p.X, p.Y, p.Z, p.RX, p.RY, p.RZ);
+                    return true;
+                }
+                point = Vector6.Zero;
+                error = $"'{t}' is not a point";
+                return false;
+            }
+            return PluginSteps.TryResolvePoint(t, ctx, out point, out error);
+        }
+
         internal static Vector6Val ToVal(Vector6 p) => new() { X = p.X, Y = p.Y, Z = p.Z, RX = p.RX, RY = p.RY, RZ = p.RZ };
+    }
+
+    /// <summary>
+    /// The words for where the robot is, in place of a value: <c>$p = here</c>, <c>$pts.append(here)</c>.
+    /// <c>lastTarget</c> is the last commanded position; <c>hereJoints</c> the joint values, for an Objects list.
+    /// </summary>
+    internal static class HereWord
+    {
+        /// <param name="source">As savePositionSource: null (the actual position), "target" or "joints".</param>
+        public static bool TryParse(string? text, out string? source)
+        {
+            source = null;
+            switch (text?.Trim().ToLowerInvariant())
+            {
+                case "here": return true;
+                case "lasttarget": source = "target"; return true;
+                case "herejoints": source = SavePositionStep.JointsSource; return true;
+                default: return false;
+            }
+        }
+
+        public static bool Is(string? text) => TryParse(text, out _);
+
+        public static ObjectRecord Read(string? source, ExecutionContext ctx) =>
+            source == SavePositionStep.JointsSource ? Reachability.ToRecord(ctx.Controller.LiveJoints)
+            : ObjectRecord.FromPoint(MotionExtSteps.ToVal(MotionExtSteps.ProgramPose(ctx, source)));
     }
 
     // ── MoveC ─────────────────────────────────────────────────────────────────
@@ -308,6 +365,8 @@ namespace Controller.RobotControl.Execution
                 return ctx.Fail(ErrorCodes.BadListOperation, $"{desc}: '${name}' is a {list.ElementType} list, not a{(want == "Objects" ? "n" : "")} {want} list");
 
             string mode = string.IsNullOrEmpty(step.SavePositionMode) ? "replace" : step.SavePositionMode;
+            if (mode is not "replace" && list is { Single: true })
+                return ctx.Fail(ErrorCodes.BadListOperation, $"{desc}: '${name}' is one point — use mode replace");
             if (mode == "replace")
             {
                 // Exactly one element, as a stop condition's position variable is: $var[0] is the pose.

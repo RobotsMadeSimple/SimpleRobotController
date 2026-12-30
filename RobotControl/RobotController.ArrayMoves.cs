@@ -79,7 +79,7 @@ namespace Controller.RobotControl
         {
             var tool = CurrentTool;
             bool hasOffset = toolOffset.X != 0 || toolOffset.Y != 0 || toolOffset.Z != 0 || toolOffset.RX != 0 || toolOffset.RY != 0 || toolOffset.RZ != 0;
-            Vector6 W(Vector6 t) => hasOffset ? ApplyToolOffset(t, toolOffset) : t;
+            Vector6 W(Vector6 t) => hasOffset ? OffsetByTool(t, toolOffset) : t;
             var end = CheckReach(W(world), tool);
             if (!end.Ok || !line) return end;
             var start = LivePosition;

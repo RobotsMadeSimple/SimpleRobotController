@@ -26,6 +26,8 @@ for (const f of fs.readdirSync(path.join(ROOT, "chapters")).sort()) {
 }
 const ref = JSON.parse(fs.readFileSync(path.join(ROOT, "reference.json"), "utf8"));
 for (const s of ref.steps) blocks.push({ where: `reference ${s.type}`, text: s.example.srs });
+for (const s of ref.steps) for (const f of s.params.flatMap(p => p.forms ?? []))
+  blocks.push({ where: `reference ${s.type} target`, text: `var $i = 0\nvar $pick: point\nvar $pts: list[point]\n\n${f.srs}` });
 
 let bad = 0, skipped = 0;
 for (const b of blocks) {

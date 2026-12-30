@@ -153,9 +153,9 @@ Resolved live at evaluation time; never assignable. Names are case-insensitive.
 | `$program.runCount` `$program.stepIndex` `$program.stepCount` `$program.elapsedMs` `$program.loopDepth` | current run |
 | `$program.speedFactor` | the run's Set Speed Factor in percent (100 = full speed; 100 again when the run ends) |
 | `$time.now` (unix ms) `$time.hour` `$time.minute` `$time.second` `$time.dayOfWeek` (0=Sun) `$time.dayOfYear` | wall clock |
-| `$aux.<deviceId>.<axisIndex>.position` `$aux.<deviceId>.moving` | aux axes |
-| `$camera.<cameraId>.calibrated` | 1 when the camera has a camera-to-robot calibration ([camera-calibration.md](camera-calibration.md)) |
-| `$conveyor.<conveyorId>.travel` `.speed` `.count` `.inWindow` `.tracking` `.part.x` `.part.id` `.latched` `.picked` `.missed` | a configured conveyor ([conveyor-tracking.md](conveyor-tracking.md)), by its stable id: belt travel (mm), speed (mm/s), queued parts, parts inside the pick window, 1 while one of its parts is tracked, the tracked part's X in the conveyor frame (mm) and id (0 when none), and the running counts since the controller started |
+| `$aux.<device>.<axis>.position` `$aux.<device>.moving` | aux axes, by name, axis number or id |
+| `$camera.<camera>.calibrated` | 1 when the camera has a camera-to-robot calibration ([camera-calibration.md](camera-calibration.md)) |
+| `$conveyor.<conveyor>.travel` `.speed` `.count` `.inWindow` `.tracking` `.part.x` `.part.id` `.latched` `.picked` `.missed` | a configured conveyor ([conveyor-tracking.md](conveyor-tracking.md)), by its stable id: belt travel (mm), speed (mm/s), queued parts, parts inside the pick window, 1 while one of its parts is tracked, the tracked part's X in the conveyor frame (mm) and id (0 when none), and the running counts since the controller started |
 | `$<pluginId>.<name>` | a running plugin's live property, e.g. `$scale.weight` ([plugins.md](plugins.md)) |
 
 Plugin properties sit in the chain computed variables → plugin properties →
@@ -172,7 +172,7 @@ Commands (section 4) expose the list so the app can offer them in pickers.
 | `ValidateBuiltProgram` | `program` (full BuiltProgram object, may be unsaved) | `problems: [{ stepId, stepPath, field?, severity: "error"\|"warning", code, message }]` |
 | `EvaluateExpression` | `expression`, `programName?` | `ok`, `value` (number), `error?`, `isBoolean?` — evaluated against the named running program's variables (or globals + IO + properties when none) |
 | `GetExpressionSymbols` | `programName?` | `variables: [{name, kind: "number"\|"boolean"\|"string"\|"image"\|"list", elementType?, isGlobal, isPersistent, value?}]`, `properties: [{name, description, type, pluginId?, value?}]`, `functions: [{name, signature, description, pluginId?}]`, `io: [{name, description}]`, `plugins: [{id, name, running, functions: [{name, fullName, signature, description, minArgs, maxArgs, timeoutMs}], properties: [{name, fullName, description, type, value}]}]` — plugin functions/properties also appear in `functions`/`properties` under their full name (`scale.tare`, `scale.weight`) with `pluginId` |
-| `GetBuiltProgramRevisions` | `name` | `revisions: [{ id, savedUnixMs, stepCount, variableCount, note? }]` newest first |
+| `GetBuiltProgramRevisions` | `name` | `revisions: [{ id, savedUnixMs, stepCount, variableCount, controllerVersion?, note? }]` newest first |
 | `GetBuiltProgramRevision` | `name`, `id` | `program` (BuiltProgram JSON) |
 | `RestoreBuiltProgramRevision` | `name`, `id` | saves that revision as current (which itself creates a new revision); returns `program` |
 

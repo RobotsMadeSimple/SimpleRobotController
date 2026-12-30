@@ -40,6 +40,9 @@ public static class ErrorCodes
     public const string SiloEmpty        = "siloEmpty";
     /// <summary>SiloAction Accept on a silo already holding its capacity.</summary>
     public const string SiloFull         = "siloFull";
+    /// <summary>G-code the controller cannot run: a missing file, or a line it does not support.
+    /// The whole file is checked before its first move.</summary>
+    public const string GcodeInvalid     = "gcodeInvalid";
     /// <summary>The default RaiseError code.</summary>
     public const string UserError        = "userError";
 
@@ -82,6 +85,7 @@ public static class ErrorCodes
         new() { Code = SiloNotHomed,     Label = "Silo not homed",                    Catchable = true },
         new() { Code = SiloEmpty,        Label = "Silo empty",                        Catchable = true },
         new() { Code = SiloFull,         Label = "Silo full",                         Catchable = true },
+        new() { Code = GcodeInvalid,     Label = "G-code can't be run",               Catchable = true },
         new() { Code = UserError,        Label = "Raised error",                      Catchable = true },
         new() { Code = MotionFault,      Label = "Motion fault",                      Catchable = false },
         new() { Code = JointLimit,       Label = "Joint limit",                       Catchable = false },

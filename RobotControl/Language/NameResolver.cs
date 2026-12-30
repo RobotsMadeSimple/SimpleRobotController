@@ -19,6 +19,9 @@ public interface ISrsNames
 
     /// <summary>The tools of a vision program (id + name), or empty when it is unknown.</summary>
     IReadOnlyList<SrsNamed> VisionTools(string visionProgramId);
+
+    /// <summary>The pins and axes steps can name (<c>$io.Arduino_Nano.Load_Cell</c>).</summary>
+    IReadOnlyList<Execution.DevicePart> Parts() => [];
 }
 
 /// <summary>An in-memory <see cref="ISrsNames"/>.</summary>
@@ -26,6 +29,8 @@ public sealed class SrsNameTable : ISrsNames
 {
     public Dictionary<SrsRefKind, List<SrsNamed>> Items { get; } = new();
     public Dictionary<string, List<SrsNamed>> Tools { get; } = new();
+    public List<Execution.DevicePart> DeviceParts { get; } = new();
+    public IReadOnlyList<Execution.DevicePart> Parts() => DeviceParts;
 
     public SrsNameTable Add(SrsRefKind kind, string id, string name)
     {
@@ -79,6 +84,15 @@ internal sealed class ControllerSrsNames(RobotController robot) : ISrsNames
         items.Where(i => !string.IsNullOrEmpty(i.Id) && i.Name != null)
              .Select(i => new SrsNamed(i.Id!, i.Name!)).ToList();
 
+    public IReadOnlyList<Execution.DevicePart> Parts()
+    {
+        try
+        {
+            return Execution.DeviceParts.All(robot.NanoManager?.GetAllStates() ?? [], robot.AuxAxisManager?.GetConfig().Devices ?? []);
+        }
+        catch { return []; }
+    }
+
     private List<SrsNamed> Devices()
     {
         var list = new List<SrsNamed>();
@@ -124,6 +138,29 @@ internal sealed class NameResolver(ISrsNames names)
         if (!_cache.TryGetValue(kind, out var l)) _cache[kind] = l = names.List(kind);
         return l;
     }
+
+    private IReadOnlyList<Execution.DevicePart>? _parts;
+    private IReadOnlyList<Execution.DevicePart> Parts => _parts ??= names.Parts();
+
+    /// <summary>The pin or axis written <c>$io.…</c> / <c>$aux.…</c>, if it is of the kind. An axis that has a name
+    /// can be written by its number too: <c>$aux.Feeder.0</c>.</summary>
+    public Execution.DevicePart? Part(string text, Execution.DevicePartKind kind)
+    {
+        if (text.Length < 2 || text[0] != '$') return null;
+        var path = text[1..];
+        return Parts.FirstOrDefault(p => p.Kind == kind && p.Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+            ?? (kind != Execution.DevicePartKind.Axis ? null : Parts.FirstOrDefault(p => p.Kind == kind
+                && $"{p.Path[..p.Path.LastIndexOf('.')]}.{p.Index}".Equals(path, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>How a step's pin or axis is written, or null when it has no name.</summary>
+    public string? PartText(string? deviceId, int? index, Execution.DevicePartKind kind) =>
+        string.IsNullOrEmpty(deviceId) || index == null ? null
+            : Parts.FirstOrDefault(p => p.Kind == kind && p.DeviceId == deviceId && p.Index == index) is { } part ? "$" + part.Path : null;
+
+    /// <summary>Up to three of a kind, as examples in a message.</summary>
+    public string PartExamples(Execution.DevicePartKind kind) =>
+        string.Join(", ", Parts.Where(p => p.Kind == kind).Take(3).Select(p => "$" + p.Path));
 
     public string? NameOf(SrsRefKind kind, string? id)
     {

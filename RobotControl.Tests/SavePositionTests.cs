@@ -35,6 +35,29 @@ public sealed class SavePositionTests : IDisposable
         Assert.Equal(h.RZ, _rig.Live($"$pts[{index}].rz"), 9);
     }
 
+    // ── here as a value (Set Variable, List) ──────────────────────────────────
+
+    private static ProgramStep List(string action, string value, int? index = null, string name = "pts") =>
+        StepsRig.Step(StepType.ListOp, s => { s.VariableName = name; s.ListAction = action; s.ListIndex = index; s.ListValueExpr = value; });
+
+    [Fact]
+    public void A_list_takes_here()
+    {
+        _rig.Run(StepsRig.Prog([Pts(3)], List("append", "here"), List("set", "here", 1), List("insert", "lastTarget", 0)));
+        _rig.AssertComplete();
+        Assert.Equal(5, _rig.Count("pts"));
+        AssertIsHere(4);
+        AssertIsHere(2);
+    }
+
+    [Fact]
+    public void An_objects_list_takes_the_joint_values()
+    {
+        _rig.Run(StepsRig.Prog([StepsRig.Records("home")], List("append", "hereJoints", name: "home")));
+        _rig.AssertComplete();
+        Assert.Equal(_rig.Robot.LiveJoints.X, _rig.Live("$home[0].j1"), 9);
+    }
+
     // ── Points list ───────────────────────────────────────────────────────────
 
     [Fact]

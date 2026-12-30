@@ -40,7 +40,7 @@ public class DocTableTests
         K.LabelRef => "label name",
         K.Target => "target",
         K.Axes6 => "`(x=…, y=…, z=…, rx=…, ry=…, rz=…)`",
-        K.TextList => "`(a, b, …)`",
+        K.TextList => "`[a, b, …]`",
         _ => f.Kind,
     };
 

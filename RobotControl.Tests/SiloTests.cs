@@ -145,6 +145,17 @@ public sealed class SiloTests : IDisposable
     {
         _exec.Start(Prog([Num("n"), Num("h")], SiloStep("Home"), SiloStep("Present"), SiloStep("Present"),
             SetVar("n", $"$aux.{Dev}.0.siloCount"), SetVar("h", $"$aux.{Dev}.0.siloHomed")));
+        // The device by its name, the axis by its number or name.
+        var known = new RobotPropertySource(_robot, null);
+        var cfg = _robot.AuxAxisManager.GetConfig().Devices.First(d => d.Id == Dev);
+        cfg.Name = "Part feeder"; cfg.Axes.First(a => a.AxisIndex == 0).Name = "Lift";
+        foreach (var name in new[] { "aux.Part_feeder.0.siloCount", "aux.part_feeder.lift.siloCount", $"aux.{Dev}.Lift.siloCount" })
+        {
+            Assert.True(known.TryGet(name, out var n));
+            Assert.True(known.TryGet($"aux.{Dev}.0.siloCount", out var same));
+            Assert.Equal(same, n);
+            Assert.Contains(name, known.AllNames(), StringComparer.OrdinalIgnoreCase);
+        }
         Run();
         Assert.Equal("Complete", Status());
         Assert.Equal(10, Cfg().SiloCount);
@@ -349,7 +360,7 @@ public sealed class SiloTests : IDisposable
     public void SiloActionTextRoundTrips()
     {
         var names = Language.SrsTestKit.Names();
-        const string src = "var n = 0\nSiloAction home, device=Aux, axis=1\nSiloAction present, device=Aux, axis=1\nSiloAction refill\n"
+        const string src = "var $n = 0\nSiloAction home, device=Aux, axis=1\nSiloAction present, device=Aux, axis=1\nSiloAction refill\n"
                          + "SiloAction setcount, count=$n + 1\nSiloAction setcount, count=4\n";
         var parsed = SrsLanguage.Parse(src, null, names);
         Assert.True(parsed.Ok, string.Join("; ", parsed.Problems.Select(p => p.Message)));

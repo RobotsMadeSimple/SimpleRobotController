@@ -164,11 +164,21 @@ namespace Controller.RobotControl.Execution
         public PluginStepState PluginState { get; } = new();
         public ConveyorStepState Conveyor { get; } = new();
 
+        /// <summary>The outputs a running G-code program has on (spindle or laser, coolant or torch).</summary>
+        public HashSet<Gcode.GcodeOutput> GcodeOutputsOn { get; } = new();
+
         // Active program recordings: channelKey → (IoHistory recording id, target list-variable name).
         // Set by StartRecording, consumed + cleared by StopRecording.
         public Dictionary<string, (string RecordingId, string VarName)> ProgramRecordings { get; } = new();
 
+        /// <summary>Values being added to a list at an interval (StartRecording value=…).</summary>
+        public ValueRecordings ValueRecordings { get; } = new();
+
         // ── Control ───────────────────────────────────────────────────────────
+
+        /// <summary>An error message with names in place of ids.</summary>
+        public string Readable(string message) =>
+            Language.IdText.Readable(message, new Language.ControllerSrsNames(Controller));
 
         /// <summary>Ends the program; returns <see cref="StepOutcome.Finished"/> for the handler to return.</summary>
         public StepOutcome Finish(ProgramStatus status, string description)
@@ -194,6 +204,7 @@ namespace Controller.RobotControl.Execution
         public StepOutcome Fail(string code, string message)
         {
             if (string.IsNullOrWhiteSpace(code)) code = Programs.ErrorCodes.UserError;
+            message = Readable(message);
             if (Programs.ErrorCodes.IsCatchable(code) && TryCatch(code, message)) return StepOutcome.Yield;
             Progress.Failing(CurrentStep, code);
             return Finish(ProgramStatus.Error, message);
@@ -232,6 +243,7 @@ namespace Controller.RobotControl.Execution
                 // (whose out-parameters are not copied back — the call did not finish).
                 for (int k = 0; k < i; k++) Frames.Pop();
                 ClearStepState();
+                Controller.UseJoint4(null); // a G-code step may have been left half way
                 CatchGeneration++;
 
                 int retries = Math.Max(0, t.TryRetries ?? 0); // literal only (the catalog marks no exprKey)
@@ -324,7 +336,10 @@ namespace Controller.RobotControl.Execution
         {
             Motion.AwaitingMove = true;
             Motion.PendingSteps = run;
-            foreach (var s in run) Progress.StepStarted(s);
+            if (run[0].Caption != null) // G-code: one path over many lines
+                Progress.PathStarted(run[0], $"Lines {run[0].GcodeLine} to {run[^1].GcodeLine}");
+            else
+                foreach (var s in run) Progress.StepStarted(s);
             frame.Index += run.Count;
         }
 
@@ -449,6 +464,12 @@ namespace Controller.RobotControl.Execution
         {
             var local = ActiveLocal;
             Motion.PlanTravel = null;
+            if (step.WorldTarget is { } fixedTarget) // a G-code move: already in robot coordinates
+            {
+                target = fixedTarget;
+                error  = "";
+                return true;
+            }
             if (IsTracking && Controller.Conveyors.TryPartFrame(out var partFrame, out var travel))
             {
                 local = partFrame;
@@ -543,7 +564,7 @@ namespace Controller.RobotControl.Execution
             var tool = Controller.CurrentTool;
             foreach (var t in targets)
             {
-                var w = toolOffset is { } o ? RobotController.ApplyToolOffset(t, o) : t;
+                var w = toolOffset is { } o ? Controller.OffsetByTool(t, o) : t;
                 var r = Controller.CheckReach(w, tool);
                 if (r.Ok) continue;
                 return Fail(Programs.ErrorCodes.OutOfReach,
@@ -561,7 +582,7 @@ namespace Controller.RobotControl.Execution
         {
             if (FailIfUnreachable(step, [end], toolOffset) is { } failed) return failed;
             var tool = Controller.CurrentTool;
-            var s = toolOffset is { } o ? RobotController.ApplyToolOffset(start, o) : start;
+            var s = toolOffset is { } o ? Controller.OffsetByTool(start, o) : start;
             if (!Controller.CheckReach(s, tool).Ok) return null;
             double len = start.Distance3(end);
             int n = (int)Math.Clamp(Math.Ceiling(len / 5.0), 1, 200);
@@ -670,6 +691,8 @@ namespace Controller.RobotControl.Execution
             OutputFlips.Clear();
 
             Controller.ActiveCncToolpath = null;
+            GcodeSteps.OutputsOff(this);
+            if (!IsBackground) Controller.UseJoint4(null);
         }
     }
 

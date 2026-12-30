@@ -66,6 +66,9 @@ namespace Controller.RobotControl.Execution
 
             int Index() => ToIndex(ctx.Eval.EvalField(step, "listIndex", step.ListIndex ?? 0));
 
+            if (current.Single && action is not ("set" or "setField" or "copyFrom"))
+                return Bad($"'${name}' is one point, not a list — set it, or one of its axes");
+
             switch (action)
             {
                 case "append":
@@ -149,7 +152,8 @@ namespace Controller.RobotControl.Execution
                         return ctx.Fail(ErrorCodes.UnknownVariable, $"{desc}: '${source}' is not a list variable");
                     if (!CanCopy(src.ElementType, type))
                         return Bad($"cannot copy a {src.ElementType} list into '${name}', a {type} list");
-                    var copy = src.Items.Select(r => Normalise(Clone(r), type)).ToList();
+                    if (current.Single && src.Count == 0) return Bad($"'${source}' is empty — there is no point to copy");
+                    var copy = src.Items.Take(current.Single ? 1 : int.MaxValue).Select(r => Normalise(Clone(r), type)).ToList();
                     var target = Writable(ctx, name, current).Items;
                     target.Clear();
                     target.AddRange(copy);
@@ -197,6 +201,11 @@ namespace Controller.RobotControl.Execution
                     {
                         if (!string.IsNullOrWhiteSpace(step.ListValueExpr))
                         {
+                            if (HereWord.TryParse(step.ListValueExpr, out var source) && source != SavePositionStep.JointsSource)
+                            {
+                                element = HereWord.Read(source, ctx);
+                                return true;
+                            }
                             // A whole pose: another list's element ($pts[2]) or poseOf(…).
                             if (ctx.Eval.TryEvaluateValue(step.ListValueExpr, out var pose, out var kind)
                                 && kind is "pose" or nameof(ListElementType.Point))
@@ -204,7 +213,7 @@ namespace Controller.RobotControl.Execution
                                 element = ObjectRecord.FromPoint(pose.ToPoint());
                                 return true;
                             }
-                            why = "a Points list element needs axes (x, y, z, rx, ry, rz) or a whole pose ($pts[i], poseOf(…)), not a single value";
+                            why = "a Points list element needs axes (x, y, z, rx, ry, rz) or a whole pose (here, $pts[i], poseOf(…)), not a single value";
                             return false;
                         }
                         if (!allowHere) { why = "no axes are set"; return false; }
@@ -223,6 +232,7 @@ namespace Controller.RobotControl.Execution
                     // A whole value: jointsOf(…) (a joints value j1…j4), poseOf(…), or another list's element.
                     if (fields is not { Count: > 0 } && !string.IsNullOrWhiteSpace(step.ListValueExpr))
                     {
+                        if (HereWord.TryParse(step.ListValueExpr, out var source)) { element = HereWord.Read(source, ctx); return true; }
                         if (!ctx.Eval.TryEvaluateValue(step.ListValueExpr, out var whole, out _))
                         {
                             why = "an Objects list element needs fields, or a whole value ($list[i], jointsOf(…), poseOf(…)), not a single number";
@@ -285,10 +295,10 @@ namespace Controller.RobotControl.Execution
         // ── Ownership ─────────────────────────────────────────────────────────
 
         /// <summary>The list under <paramref name="name"/>, safe to change in place (copied once).</summary>
-        private static ListVar Writable(ExecutionContext ctx, string name, ListVar current)
+        internal static ListVar Writable(ExecutionContext ctx, string name, ListVar current)
         {
             if (Owned.TryGetValue(current, out _)) return current;
-            var copy = new ListVar { ElementType = current.ElementType, Items = current.Items.Select(Clone).ToList() };
+            var copy = new ListVar { ElementType = current.ElementType, Single = current.Single, Items = current.Items.Select(Clone).ToList() };
             Owned.AddOrUpdate(copy, Mark);
             ctx.Vars.SetList(name, copy);
             return copy;

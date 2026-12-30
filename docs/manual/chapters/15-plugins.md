@@ -18,8 +18,8 @@ the same machine with the controller's privileges.
 ## Plugin steps
 
 ```srs
-var w = 0
-var history: list number
+var $w = 0
+var $history: list[number]
 plugin scale.weigh, timeout=5s
   samples = $n * 2          # unquoted: an expression
   unit = "g"                # quoted: the exact text

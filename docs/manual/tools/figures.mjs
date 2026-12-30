@@ -117,13 +117,13 @@ fig("round-trip", "Blocks and text are two views of the same stored program. Swi
 fig("program-anatomy", "Program kinds: a main program calls routines and starts background programs.", 760, 300, [
   rect(20, 20, 330, 260, { fill: C.blueXL, stroke: C.blue }), text(36, 46, "Main program", { weight: "bold", size: 15 }),
   label(36, 66, "runs from the program list or a display page"),
-  rect(36, 80, 298, 56, { fill: C.bg }), code(48, 100, "var count = 0"), code(48, 118, "var parts: list point"), label(318, 98, "declarations", { anchor: "end" }),
+  rect(36, 80, 298, 56, { fill: C.bg }), code(48, 100, "var $count = 0"), code(48, 118, "var $parts: list[point]"), label(318, 98, "declarations", { anchor: "end" }),
   rect(36, 146, 298, 120, { fill: C.bg }),
   code(48, 166, "SetTool Gripper"), code(48, 184, "repeat 12 as $i"), code(64, 202, "call PickPart(slot=$i)", { fill: C.purple }),
   code(64, 220, "JumpL grid Tray[$i], z=40"), code(48, 238, "end"), code(48, 256, "StartBackground Conveyor_Watch", { fill: C.teal }),
   label(318, 164, "steps", { anchor: "end" }),
   rect(420, 20, 320, 120, { fill: C.purpleL, stroke: C.purple }), text(436, 46, "Routine", { weight: "bold", size: 15 }),
-  label(436, 66, "hidden from the list; runs only when called"), code(436, 90, "param in slot = 0"), code(436, 108, "param out picked: bool"), code(436, 126, "… steps … return"),
+  label(436, 66, "hidden from the list; runs only when called"), code(436, 90, "param in $slot = 0"), code(436, 108, "param out $picked: bool"), code(436, 126, "… steps … return"),
   rect(420, 160, 320, 120, { fill: C.tealL, stroke: C.teal }), text(436, 186, "Background program", { weight: "bold", size: 15 }),
   label(436, 206, "runs in parallel; no motion, tool or homing"), code(436, 230, "repeat forever"), code(452, 248, "Wait until $stb.in1 == 0"), code(436, 266, "end"),
   elbow([[250, 202], [380, 202], [380, 80], [420, 80]], { stroke: C.purple }), label(388, 140, "call", { fill: C.purple }),
@@ -134,11 +134,11 @@ fig("program-anatomy", "Program kinds: a main program calls routines and starts 
 fig("variable-scopes", "Where a variable lives: the global store is shared by every running program; a program's variables (and its routines' parameters) belong to its run.", 760, 330, [
   rect(16, 16, 520, 298, { fill: C.amberL, stroke: C.amber }), text(32, 42, "Global store", { weight: "bold", size: 15 }), label(32, 60, "global var · global computed — every running program reads and writes the same value"),
   rect(36, 76, 230, 222, { fill: C.blueXL, stroke: C.blue }), text(50, 100, "Main program run", { weight: "bold" }),
-  code(50, 124, "var count"), code(50, 142, "persistent var runs"), code(50, 160, "computed area"),
+  code(50, 124, "var $count"), code(50, 142, "persistent var $runs"), code(50, 160, "computed $area"),
   rect(50, 176, 202, 108, { fill: C.purpleL, stroke: C.purple }), text(62, 196, "called routine", { weight: "bold", size: 12 }),
-  code(62, 216, "param in slot"), code(62, 234, "param out picked"), label(62, 256, "shares the run's variable scope —"), label(62, 270, "name parameters distinctly"),
+  code(62, 216, "param in $slot"), code(62, 234, "param out $picked"), label(62, 256, "shares the run's variable scope —"), label(62, 270, "name parameters distinctly"),
   rect(286, 76, 230, 222, { fill: C.tealL, stroke: C.teal }), text(300, 100, "Background program run", { weight: "bold" }),
-  code(300, 124, "var pulses"), label(300, 146, "its own variables, separate"), label(300, 162, "from the main program's"),
+  code(300, 124, "var $pulses"), label(300, 146, "its own variables, separate"), label(300, 162, "from the main program's"),
   rect(300, 180, 202, 60, { fill: C.bg, stroke: C.line, dash: "4 3" }), label(312, 200, "loop / for-each variables"), label(312, 216, "are ordinary program variables"),
   rect(556, 16, 188, 140, { fill: C.panel }), text(570, 42, "Read-only", { weight: "bold" }),
   code(570, 66, "$robot.x  $time.hour"), code(570, 86, "$program.runCount"), code(570, 106, "$stb.in1  $io.Nano.Pin"), label(570, 130, "properties and IO —"), label(570, 144, "read anywhere, never assigned"),
@@ -386,14 +386,14 @@ fig("flow-loops", "The three loop forms. break leaves the loop at once; continue
 ].join(""));
 
 // ── 19. Try / retry / catch ────────────────────────────────────────────────
-fig("flow-try", "try retry=2: a catchable failure abandons the body and runs it again until the retries are used up; then the catch steps run with the message and code. Fatal errors and codes not in only=(…) go outward.", 760, 420, [
+fig("flow-try", "try retry=2: a catchable failure abandons the body and runs it again until the retries are used up; then the catch steps run with the message and code. Fatal errors and codes not in only=[…] go outward.", 760, 420, [
   pill(310, 10, 140, 30, "try retry=2", { mono: true }), arrow(380, 40, 380, 60),
   box(300, 60, 160, 40, "run body", { fill: C.greenL, stroke: C.green }),
   arrow(380, 100, 380, 124),
   diamond(380, 154, 170, 60, "failed?"),
   elbow([[465, 154], [690, 154], [690, 360]]), no(474, 146),
   arrow(380, 184, 380, 210), yes(386, 202),
-  diamond(380, 240, 210, 60, "catchable and\nin only=(…)?", { size: 11 }),
+  diamond(380, 240, 210, 60, "catchable and\nin only=[…]?", { size: 11 }),
   elbow([[275, 240], [150, 240], [150, 300]]), no(240, 232),
   box(60, 300, 180, 64, "goes outward", { sub: "next Try, else the\nprogram ends with Error", subSize: 10, fill: C.redL, stroke: C.red }),
   arrow(380, 270, 380, 290), yes(386, 284),
@@ -407,7 +407,7 @@ fig("flow-try", "try retry=2: a catchable failure abandons the body and runs it 
 // ── 20. Error propagation ──────────────────────────────────────────────────
 fig("error-propagation", "A catchable error travels outward from the failing step — through loops, branches and called routines — to the nearest Try that catches its code. With none, the program ends with Error.", 760, 270, [
   rect(16, 16, 728, 238, { fill: C.panel }), text(30, 40, "Main program", { weight: "bold" }),
-  rect(40, 54, 560, 184, { fill: C.amberL, stroke: C.amber }), code(52, 74, "try  only=(visionFailed)", { size: 12 }),
+  rect(40, 54, 560, 184, { fill: C.amberL, stroke: C.amber }), code(52, 74, "try  only=[visionFailed]", { size: 12 }),
   rect(64, 86, 520, 140, { fill: C.blueXL, stroke: C.blue }), code(76, 106, "repeat 12", { size: 12 }),
   rect(88, 118, 480, 96, { fill: C.purpleL, stroke: C.purple }), code(100, 138, "call PickPart  (routine)", { size: 12 }),
   box(112, 154, 200, 44, "RunVision", { sub: "fails: visionFailed", fill: C.redL, stroke: C.red }),
@@ -419,11 +419,11 @@ fig("error-propagation", "A catchable error travels outward from the failing ste
 // ── 21. Routine parameters ─────────────────────────────────────────────────
 fig("routine-params", "Calling a routine: in / inout arguments are evaluated in the caller, then copied into the parameters; when the routine ends (or returns), out / inout parameters are copied back.", 760, 260, [
   rect(16, 16, 300, 228, { fill: C.blueXL, stroke: C.blue }), text(30, 42, "Caller", { weight: "bold" }),
-  code(30, 76, "var ok: bool"), code(30, 96, "var n = 3"),
+  code(30, 76, "var $ok: bool"), code(30, 96, "var $n = 3"),
   code(30, 140, "call PickPart(slot=$n + 1),", { size: 12, fill: C.purple }), code(46, 158, "out picked=$ok", { size: 12, fill: C.purple }),
   code(30, 210, "if not $ok …"),
   rect(444, 16, 300, 228, { fill: C.purpleL, stroke: C.purple }), text(458, 42, "Routine  PickPart", { weight: "bold" }),
-  code(458, 76, "param in  slot = 0"), code(458, 96, "param out picked: bool = off"),
+  code(458, 76, "param in  slot = 0"), code(458, 96, "param out $picked: bool = off"),
   code(458, 140, "JumpL stack Bins[$slot], z=40"), code(458, 160, "GripperAction close"), code(458, 180, "$picked = on"), code(458, 210, "end of routine / return"),
   arrow(316, 100, 444, 80, { stroke: C.green, sw: 2 }), label(326, 70, "1  slot ← 4", { fill: C.green, weight: "bold" }), label(326, 120, "evaluated in", { fill: C.green }), label(326, 134, "the caller", { fill: C.green }),
   arrow(444, 205, 316, 180, { stroke: C.orange, sw: 2 }), label(330, 224, "2  ok ← picked", { fill: C.orange }),

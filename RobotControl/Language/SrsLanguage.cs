@@ -52,7 +52,7 @@ public static class SrsLanguage
             varNodes[v] = vn;
         }
         var kinds = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var v in vars) kinds.TryAdd(v.Name, v.IsString == true);
+        foreach (var v in vars) if (v.IsPoint != true) kinds.TryAdd(v.Name, v.IsString == true); // a point takes either
 
         // Steps
         var nodes = new Dictionary<ProgramStep, StepNode>(ReferenceEqualityComparer.Instance);

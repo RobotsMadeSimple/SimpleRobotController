@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Controller.RobotControl.Execution;
 using Controller.RobotControl.Programs;
 using K = Controller.RobotControl.Programs.FieldKinds;
 
@@ -20,6 +21,12 @@ internal sealed class SrsParser
     private readonly SrsDocument _doc = new();
     private int _i;
 
+    private Func<string, bool>? _isPoint;
+
+    private bool IsPointVar(string name) =>
+        _isPoint?.Invoke(name) == true ||
+        _doc.Vars.Any(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase) && v.Json["isPoint"] != null);
+
     private SrsParser(string text, NameResolver names)
     {
         _src = new SrsSource(text);
@@ -27,9 +34,11 @@ internal sealed class SrsParser
         _names = names;
     }
 
-    public static SrsDocument Parse(string text, NameResolver names)
+    /// <param name="isPoint">Variables known to be points although <paramref name="text"/> does not
+    /// declare them (the printer reads single statements back on their own).</param>
+    public static SrsDocument Parse(string text, NameResolver names, Func<string, bool>? isPoint = null)
     {
-        var p = new SrsParser(text, names);
+        var p = new SrsParser(text, names) { _isPoint = isPoint };
         p.ParseFile();
         return p._doc;
     }
@@ -343,8 +352,10 @@ internal sealed class SrsParser
         }
         c.Ws();
         int ns = c.P;
-        var name = c.TryString(out _) ?? c.TryIdent();
-        if (c.Peek() == '$' && name == null) { c.P++; name = c.TryIdent(); Warn(TextProblemCodes.Syntax, "Declare a variable without the $", line, ns, c.P); }
+        // `var $count` or, as it was written before, `var count`.
+        string? name;
+        if (c.Peek() == '$') { c.P++; name = SrsCursor.IsIdentStart(c.Peek()) ? c.TryIdent() : null; }
+        else name = c.TryString(out _) ?? c.TryIdent();
         if (name == null) { Error(TextProblemCodes.Syntax, "Expected the variable name", c, ns); return; }
         v.Name = name;
         v.Span = SpanOf(line, ns, c.P);
@@ -358,24 +369,28 @@ internal sealed class SrsParser
             typed = true;
             switch (t)
             {
-                case "number": case "bool": case "boolean": case "string": case "image": case "stopwatch":
+                case "number": case "bool": case "boolean": case "string": case "image": case "stopwatch": case "point":
                     type = t == "boolean" ? "bool" : t; break;
                 case "list":
                 {
                     type = "list";
+                    // `list[number]` or, as it was written before, `list number`.
+                    bool bracket = c.TryChar('[');
+                    c.Ws();
                     int es = c.P;
                     var e = c.TryIdent()?.ToLowerInvariant();
                     elem = e switch { "number" => "Number", "bool" or "boolean" => "Boolean", "point" => "Point", "record" => "Record", _ => null };
-                    if (elem == null) { Error(TextProblemCodes.Syntax, "Expected the element type: list number | bool | point | record", c, es); return; }
+                    if (elem == null) { Error(TextProblemCodes.Syntax, "Say what the list holds: list[number], list[bool], list[point] or list[record]", c, es); return; }
+                    if (bracket && !c.TryChar(']')) { Error(TextProblemCodes.Syntax, $"Expected ] after list[{e}", c, c.P); return; }
                     break;
                 }
                 default:
-                    Error(TextProblemCodes.Syntax, "Expected a type: number, bool, string, image, stopwatch or list …", c, ts); return;
+                    Error(TextProblemCodes.Syntax, "Expected a type: number, bool, string, point, image, stopwatch or list …", c, ts); return;
             }
         }
 
-        if (kw == "computed" && (persistent || type is "string" or "image" or "stopwatch" or "list"))
-            Error(TextProblemCodes.DeclarationKind, "A computed variable is a formula: it cannot be persistent, a string, an image, a stopwatch or a list", line, 0, line.Text.Length);
+        if (kw == "computed" && (persistent || type is "string" or "image" or "stopwatch" or "list" or "point"))
+            Error(TextProblemCodes.DeclarationKind, "A computed variable is a formula: it cannot be persistent, a string, a point, an image, a stopwatch or a list", line, 0, line.Text.Length);
 
         bool hasInit = false;
         if (c.TryChar('='))
@@ -395,6 +410,9 @@ internal sealed class SrsParser
                 }
                 case "list":
                     ParseListInit(c, j, elem!);
+                    break;
+                case "point":
+                    if (ParseElement(c, "Point") is { } pose) j["items"] = new JsonArray(pose);
                     break;
                 case "image": case "stopwatch":
                     Error(TextProblemCodes.Syntax, $"A {type} variable has no initial value", c, vs); c.P = c.S.Length;
@@ -420,6 +438,11 @@ internal sealed class SrsParser
             case "string": j["isString"] = true; break;
             case "image": j["isImage"] = true; break;
             case "stopwatch": j["isStopwatch"] = true; break;
+            case "point":
+                j["isPoint"] = true;
+                j["items"] ??= new JsonArray(new JsonObject { ["x"] = 0.0, ["y"] = 0.0, ["z"] = 0.0, ["rx"] = 0.0, ["ry"] = 0.0, ["rz"] = 0.0 });
+                j["elementType"] = "Point";
+                break;
             case "list":
                 if (j["items"] == null) j["items"] = new JsonArray();
                 j["elementType"] = elem;
@@ -438,12 +461,43 @@ internal sealed class SrsParser
         _doc.Vars.Add(v);
     }
 
+    /// <summary>One <c>(x=1, y=2)</c> value; null (and the rest of the line skipped) after an error.</summary>
+    private JsonObject? ParseElement(SrsCursor c, string elem)
+    {
+        JsonObject? Bad(string code, string message, int at) { Error(code, message, c, at); c.P = c.S.Length; return null; }
+        c.Ws();
+        int es = c.P;
+        var rec = new JsonObject();
+        if (!c.TryChar('('))
+            return Bad(TextProblemCodes.Syntax, elem == "Point" ? "A point is written (x=1, y=2, z=3)" : "Each element is a tuple: (x=1, y=2)", es);
+        if (!c.TryChar(')'))
+        {
+            while (true)
+            {
+                int fs = c.P;
+                var f = c.TryString(out _) ?? c.TryIdent();
+                if (f == null || !c.TryChar('=')) return Bad(TextProblemCodes.Syntax, "Expected field=value", fs);
+                var (t, ts) = c.ScanExpr();
+                if (!SrsText.TryLiteral(t, false, out double d)) return Bad(TextProblemCodes.BadValue, "The starting values are plain numbers", ts);
+                rec[elem == "Point" ? f.ToLowerInvariant() : f] = d;
+                if (c.TryChar(',')) continue;
+                if (c.TryChar(')')) break;
+                return Bad(TextProblemCodes.Syntax, "Expected , or )", c.P);
+            }
+        }
+        if (elem != "Point") return rec;
+        var p = new JsonObject();
+        foreach (var a in AxisNames) p[a] = rec[a]?.DeepClone() ?? 0.0;
+        foreach (var (k, v) in rec) if (p[k] == null) p[k] = v?.DeepClone();
+        return p;
+    }
+
     private void ParseListInit(SrsCursor c, JsonObject j, string elem)
     {
         int st = c.P;
-        if (!c.TryChar('(')) { Error(TextProblemCodes.Syntax, "A list value is written in parentheses: (1, 2, 3)", c, st); c.P = c.S.Length; return; }
+        if (OpenList(c) is not { } close) { Error(TextProblemCodes.Syntax, elem is "Point" or "Record" ? "A list value is written in brackets: [(x=1, y=2), (x=3)]" : "A list value is written in brackets: [1, 2, 3]", c, st); c.P = c.S.Length; return; }
         var items = new JsonArray();
-        if (!c.TryChar(')'))
+        if (!c.TryChar(close))
         {
             while (true)
             {
@@ -451,30 +505,7 @@ internal sealed class SrsParser
                 int es = c.P;
                 if (elem is "Point" or "Record")
                 {
-                    var rec = new JsonObject();
-                    if (!c.TryChar('(')) { Error(TextProblemCodes.Syntax, "Each element is a tuple: (x=1, y=2)", c, es); c.P = c.S.Length; return; }
-                    if (!c.TryChar(')'))
-                    {
-                        while (true)
-                        {
-                            int fs = c.P;
-                            var f = c.TryString(out _) ?? c.TryIdent();
-                            if (f == null || !c.TryChar('=')) { Error(TextProblemCodes.Syntax, "Expected field=value", c, fs); c.P = c.S.Length; return; }
-                            var (t, ts) = c.ScanExpr();
-                            if (!SrsText.TryLiteral(t, false, out double d)) { Error(TextProblemCodes.BadValue, "List elements are numbers", c, ts); c.P = c.S.Length; return; }
-                            rec[elem == "Point" ? f.ToLowerInvariant() : f] = d;
-                            if (c.TryChar(',')) continue;
-                            if (c.TryChar(')')) break;
-                            Error(TextProblemCodes.Syntax, "Expected , or )", c, c.P); c.P = c.S.Length; return;
-                        }
-                    }
-                    if (elem == "Point")
-                    {
-                        var p = new JsonObject();
-                        foreach (var a in new[] { "x", "y", "z", "rx", "ry", "rz" }) p[a] = rec[a]?.DeepClone() ?? 0.0;
-                        foreach (var (k, v) in rec) if (p[k] == null) p[k] = v?.DeepClone();
-                        rec = p;
-                    }
+                    if (ParseElement(c, elem) is not { } rec) return;
                     items.Add(rec);
                 }
                 else
@@ -486,12 +517,15 @@ internal sealed class SrsParser
                     items.Add(new JsonObject { ["value"] = d });
                 }
                 if (c.TryChar(',')) continue;
-                if (c.TryChar(')')) break;
-                Error(TextProblemCodes.Syntax, "Expected , or )", c, c.P); c.P = c.S.Length; return;
+                if (c.TryChar(close)) break;
+                Error(TextProblemCodes.Syntax, $"Expected , or {close}", c, c.P); c.P = c.S.Length; return;
             }
         }
         j["items"] = items;
     }
+
+    /// <summary>Opens a list, <c>[1, 2]</c> or (as it was written before) <c>(1, 2)</c>: what closes it, or null.</summary>
+    private static char? OpenList(SrsCursor c) => c.TryChar('[') ? ']' : c.TryChar('(') ? ')' : null;
 
     // ── Statements ─────────────────────────────────────────────────────────
 
@@ -499,6 +533,7 @@ internal sealed class SrsParser
     {
         var c = new SrsCursor(line);
         if (c.Peek() == '$') return ParseDollar(line, c);
+        if (BareAssignment(line)) return null;
 
         int ws = c.P;
         var word = c.TryIdent();
@@ -632,17 +667,28 @@ internal sealed class SrsParser
                 break;
             case StepType.SavePosition:
             {
+                // SavePosition Pick1 — or, from older programs, SavePosition point Pick1 / SavePosition $pts, mode=append.
+                c.Ws();
                 int st = c.P;
-                if (c.TryWord("point"))
+                slot = positional.Count;
+                if (c.Peek() == '$')
                 {
-                    c.Ws();
-                    int ns = c.P;
-                    var name = c.TryString(out _) ?? c.TryIdent();
-                    if (name == null) Error(TextProblemCodes.Syntax, "Expected the point name after 'point'", c, ns);
-                    else { SetRef(n, line, SrsRefKind.Point, "pointId", "pointName", name, ns, c.P, "pointId"); n.Json["savePositionTo"] = "point"; }
-                    slot = positional.Count;
-                    seen.Add("point");
+                    c.P++;
+                    var v = c.TryIdent();
+                    if (v == null) { Error(TextProblemCodes.Syntax, "Expected a variable name after $", c, st); break; }
+                    n.Json["savePositionTo"] = "variable";
+                    n.Json["variableName"] = v;
+                    n.FieldSpans["variableName"] = SpanOf(line, st, c.P);
+                    break;
                 }
+                bool word = c.TryWord("point");
+                c.Ws();
+                int ns = c.P;
+                bool quoted = c.Peek() == '"';
+                var name = c.AtNamedArg() ? null : quoted ? c.TryString(out _) : c.TryIdent();
+                if (name == null && word) Error(TextProblemCodes.Syntax, "Expected the point name after 'point'", c, ns);
+                if (name != null) SetRef(n, line, SrsRefKind.Point, "pointId", "pointName", name, ns, c.P, "pointId", quoted, $"No point named '{name}' yet — this step creates it");
+                if (name != null || c.AtEnd) n.Json["savePositionTo"] = "point";
                 break;
             }
         }
@@ -657,6 +703,26 @@ internal sealed class SrsParser
                 var arg = c.TryIdent()!;
                 c.TryChar('=');
                 var f = FieldByArg(spec, arg);
+                if (f == null && ListVar.IsAxis(arg) && OverrideField(spec) is { } set)
+                {
+                    // MoveL x=100, y=100, z=100 — a position written out, one argument per axis.
+                    string ax = arg.ToLowerInvariant();
+                    if (slot > 0 || FieldByArg(spec, "z") != null)
+                    {
+                        Error(TextProblemCodes.Syntax, slot > 0
+                            ? $"The target is already given: write set=({ax}=…) to replace its {ax}, or offset=({ax}=…) to add to it"
+                            : $"Write the position in parentheses, {spec.Keyword} (x=…, y=…, z=…): here z= is the lift height", line, ns, ns + arg.Length);
+                        c.ScanExpr();
+                        continue;
+                    }
+                    if (!seen.Add("axis " + ax)) Error(TextProblemCodes.DuplicateArgument, $"'{arg}' is given twice", line, ns, ns + arg.Length);
+                    var (at, ats) = c.ScanExpr();
+                    n.FieldSpans["target"] = SpanOf(line, ns, c.P);
+                    if (at.Length == 0) { Error(TextProblemCodes.Syntax, $"Expected a value for {ax}", line, ns, ns + arg.Length); continue; }
+                    string prop = "override" + ax.ToUpperInvariant();
+                    ApplyNumber(line, n, prop, prop, false, false, at, ats, positional: false, $"{set.Label} {ax}");
+                    continue;
+                }
                 if (f == null)
                 {
                     var guess = SrsText.DidYouMean(arg, spec.Fields.Where(x => x.Arg.Length > 0 && Settable(x)).Select(x => x.Arg));
@@ -668,6 +734,8 @@ internal sealed class SrsParser
                 ReadNamedValue(line, c, n, spec, f);
                 continue;
             }
+            // $io.Arduino_Nano.Load_Cell / $aux.Feeder.Lift: the pin or axis the step acts on.
+            if (c.Peek() == '$' && ReadDevicePart(line, c, n, spec, ref slot, positional.Count)) continue;
             // A positional value.
             while (slot < positional.Count && !Visible(n, spec, positional[slot])) slot++;
             bool op = "+-*/%^<>=!&|?".Contains(c.Peek()) && c.Peek() != '\0' &&
@@ -682,6 +750,61 @@ internal sealed class SrsParser
             var pf = positional[slot++];
             if (!ReadPositional(line, c, n, spec, pf)) break;
         }
+    }
+
+    /// <summary>The fields a step's pin or axis goes into, or null for a step that takes none by name. (A load cell
+    /// is recorded with value=, like anything else.)</summary>
+    internal static (string Device, string Index, DevicePartKind Kind)? PartFields(StepSpec spec) =>
+        spec.Type is nameof(StepType.StartRecording) or nameof(StepType.StopRecording) ? null
+        : spec.Fields.Any(f => f.Key == "loadCellPin") ? ("loadCellDeviceId", "loadCellPin", DevicePartKind.LoadCell)
+        : spec.Fields.Any(f => f.Key == "auxAxisIndex") ? ("auxDeviceId", "auxAxisIndex", DevicePartKind.Axis) : null;
+
+    /// <summary>Reads <c>$io.…</c> / <c>$aux.…</c> as the pin or axis the step acts on; false (nothing read) when it is not one.</summary>
+    private bool ReadDevicePart(SrsLine line, SrsCursor c, StepNode n, StepSpec spec, ref int slot, int positionals)
+    {
+        int save = c.P;
+        var tok = c.TryToken(out int st, out _);
+        if (tok != null && n.Type == StepType.SetOutput && slot == 0 && OutputPart(tok) is { } o)
+        {
+            n.Json["outputCard"] = o.Card;
+            if (o.Device != null) n.Json["outputDeviceId"] = o.Device;
+            n.Json["outputNumber"] = (double)o.Number;
+            n.FieldSpans["outputNumber"] = SpanOf(line, st, c.P);
+            slot = 3; // on to the value
+            return true;
+        }
+        if (tok != null && PartFields(spec) is { } f)
+        {
+            if (_names.Part(tok, f.Kind) is { } part)
+            {
+                n.Json[f.Device] = part.DeviceId;
+                n.Json[f.Index]  = (double)part.Index;
+                n.FieldSpans[f.Device] = n.FieldSpans[f.Index] = SpanOf(line, st, c.P);
+                return true;
+            }
+            string root = f.Kind == DevicePartKind.Axis ? "$aux." : "$io.";
+            if (slot >= positionals && tok.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                string what = f.Kind == DevicePartKind.Axis ? "axis" : "load cell", like = _names.PartExamples(f.Kind);
+                Error(TextProblemCodes.BadValue, $"There is no {what} {tok}" + (like.Length > 0 ? $". For example {like}" : ""), line, st, c.P);
+                return true;
+            }
+        }
+        else if (tok != null && n.Type == StepType.StartRecording && slot >= positionals)
+        {
+            Error(TextProblemCodes.Syntax, $"Write what to record as value={tok}", line, st, c.P);
+            return true;
+        }
+        c.P = save;
+        return false;
+    }
+
+    /// <summary><c>$stb.out1</c>, <c>$relay.2</c> or an IO device's output pin.</summary>
+    private (string Card, string? Device, int Number)? OutputPart(string tok)
+    {
+        if (tok.StartsWith("$stb.out", StringComparison.OrdinalIgnoreCase) && int.TryParse(tok[8..], out int s)) return ("stb", null, s);
+        if (tok.StartsWith("$relay.", StringComparison.OrdinalIgnoreCase) && int.TryParse(tok[7..], out int r)) return ("relay", null, r);
+        return _names.Part(tok, DevicePartKind.Output) is { } p ? ("io", p.DeviceId, p.Index) : null;
     }
 
     /// <summary>Reads one positional value into its field; false on an unrecoverable problem.</summary>
@@ -920,7 +1043,7 @@ internal sealed class SrsParser
     }
 
     private void SetRef(StepNode n, SrsLine line, SrsRefKind kind, string idProp, string? nameProp,
-                        string text, int st, int en, string fieldKey, bool isStr = true)
+                        string text, int st, int en, string fieldKey, bool isStr = true, string? unknown = null)
     {
         n.FieldSpans.TryAdd(fieldKey, SpanOf(line, st, en));
         var match = _names.Resolve(kind, text);
@@ -937,7 +1060,7 @@ internal sealed class SrsParser
             else
             {
                 n.Json[nameProp] = text;
-                Warn(NameResolver.UnknownCode(kind), $"No {NameResolver.KindLabel(kind)} named '{text}' — the name is kept; create it, then the step links to it", line, st, en);
+                Warn(NameResolver.UnknownCode(kind), unknown ?? $"No {NameResolver.KindLabel(kind)} named '{text}' — the name is kept; create it, then the step links to it", line, st, en);
             }
             return;
         }
@@ -956,6 +1079,12 @@ internal sealed class SrsParser
         string idP = isVia ? "viaPointId" : "pointId", nameP = isVia ? "viaPointName" : "pointName",
                exprP = isVia ? "viaPointNameExpr" : "pointNameExpr";
         if (c.TryWord("here")) return;
+        // MoveL (x=100, y=100, z=100) — a position written out; an axis left out keeps its current value.
+        if (!isVia && c.Peek() == '(' && StepCatalog.Get(n.Type) is { } spec && OverrideField(spec) is { } set)
+        {
+            ParseAxes(line, c, n, set);
+            return;
+        }
         if (!isVia && (c.PeekIdent() is { } gw) && (gw.Equals("grid", StringComparison.OrdinalIgnoreCase) || gw.Equals("stack", StringComparison.OrdinalIgnoreCase)))
         {
             int save = c.P;
@@ -974,6 +1103,15 @@ internal sealed class SrsParser
                 string? i2 = null; int s2 = 0;
                 if (c.TryChar(',')) (i2, s2) = c.ScanExpr();
                 if (!c.TryChar(']')) { Error(TextProblemCodes.Syntax, "Expected ]", c, c.P); return; }
+                if (i1.Length == 0 || i2 is { Length: 0 })
+                {
+                    int cell = i1.Length == 0 ? s1 : s2;
+                    Error(TextProblemCodes.Syntax,
+                        !grid ? "Which slot? For example [0] for the first one"
+                        : i1.Length == 0 ? "Which cell? [row, column] such as [0, 0], or its number such as [0]"
+                        : "Which column? For example [0, 0]", line, cell, cell + 1);
+                    return;
+                }
                 var kind = grid ? SrsRefKind.Grid : SrsRefKind.Stack;
                 var gm = _names.Resolve(kind, name);
                 if (gm.Ambiguous) Error(TextProblemCodes.AmbiguousName, NameResolver.AmbiguousMessage(kind.ToString().ToLowerInvariant(), name, gm.Candidates), line, ns, ne);
@@ -1004,10 +1142,17 @@ internal sealed class SrsParser
                 }
                 return;
             }
+            // The word alone is the start of a cell or slot, not a point's name (unless there is such a point).
+            var its = gw.Equals("grid", StringComparison.OrdinalIgnoreCase) ? SrsRefKind.Grid : SrsRefKind.Stack;
+            if (_names.Resolve(SrsRefKind.Point, gw).Item == null)
+            {
+                Error(TextProblemCodes.Syntax, WhichMessage(its), line, save, save + gw.Length);
+                return;
+            }
             c.P = save;
         }
         var tok = c.TryToken(out st, out bool isStr);
-        if (tok == null) { Error(TextProblemCodes.Syntax, $"Expected a target: a point name, \"name\", $points[i], grid/stack cell or here", c, c.P); return; }
+        if (tok == null) { Error(TextProblemCodes.Syntax, $"Expected a target: a point name, \"name\", $points[i], x=…, y=…, z=…, a grid/stack cell or here", c, c.P); return; }
         if (isStr)
         {
             if (tok.Contains('{') || tok.Contains('$')) n.Json[exprP] = tok;
@@ -1021,7 +1166,24 @@ internal sealed class SrsParser
             return;
         }
         if (SrsCursor.IsIdent(tok)) { SetRef(n, line, SrsRefKind.Point, idP, nameP, tok, st, c.P, f.Key); return; }
+        if (SrsText.TryLiteral(tok, false, out _))
+        {
+            Error(TextProblemCodes.Syntax, "Name the axes of a position: x=100, y=100, z=100", line, st, c.P);
+            return;
+        }
         Error(TextProblemCodes.Syntax, $"'{Excerpt(tok)}' is not a target — write a point name with spaces in quotes (\"Pick 1\") or with underscores (Pick_1)", line, st, c.P);
+    }
+
+    /// <summary>Asks which grid or stack, with one the robot has as the example.</summary>
+    private string WhichMessage(SrsRefKind kind)
+    {
+        bool grid = kind == SrsRefKind.Grid;
+        string word = grid ? "grid" : "stack";
+        var all = _names.All(kind);
+        if (all.Count == 0) return $"There are no {word}s yet. Add one on the Space page";
+        string name = _names.RefName(kind, all[0].Id, all[0].Name) ?? SrsText.Quote(all[0].Name);
+        return grid ? $"Which grid? For example grid {name}[0, 0] for a row and column, or grid {name}[0]"
+                    : $"Which stack? For example stack {name}[0]";
     }
 
     private void IndexValue(SrsLine line, StepNode n, JsonObject into, string prop, string exprKey, string text, int st)
@@ -1033,6 +1195,9 @@ internal sealed class SrsParser
     }
 
     private static readonly string[] AxisNames = ["x", "y", "z", "rx", "ry", "rz"];
+
+    /// <summary>The field that fixes a move's axes outright (<c>set=</c>), or null for other steps.</summary>
+    internal static FieldSpec? OverrideField(StepSpec spec) => spec.Fields.FirstOrDefault(x => x.Kind == K.Axes6 && x.Key == "override");
 
     private void ParseAxes(SrsLine line, SrsCursor c, StepNode n, FieldSpec f)
     {
@@ -1065,30 +1230,47 @@ internal sealed class SrsParser
     {
         var arr = new JsonArray();
         int st = c.P;
-        if (!c.TryChar('('))
+        if (OpenList(c) is not { } close)
         {
             var one = c.TryString(out _) ?? c.TryIdent();
-            if (one == null) { Error(TextProblemCodes.Syntax, $"{f.Arg} is a list: (\"A\", \"B\")", c, st); c.ScanExpr(); return; }
+            if (one == null) { Error(TextProblemCodes.Syntax, $"{f.Arg} is a list: [\"A\", \"B\"]", c, st); c.ScanExpr(); return; }
             arr.Add(one);
             n.Json[f.Key] = arr;
             return;
         }
-        if (!c.TryChar(')'))
+        if (!c.TryChar(close))
         {
             while (true)
             {
                 c.Ws();
                 int es = c.P;
                 var s = c.TryString(out _) ?? c.TryIdent();
-                if (s == null) { Error(TextProblemCodes.Syntax, "Expected text in quotes or a word", c, es); c.ScanExpr(); c.TryChar(')'); return; }
+                if (s == null) { Error(TextProblemCodes.Syntax, "Expected text in quotes or a word", c, es); c.ScanExpr(); c.TryChar(close); return; }
                 arr.Add(s);
                 if (c.TryChar(',')) continue;
-                if (c.TryChar(')')) break;
-                Error(TextProblemCodes.Syntax, "Expected , or )", c, c.P);
+                if (c.TryChar(close)) break;
+                Error(TextProblemCodes.Syntax, $"Expected , or {close}", c, c.P);
                 return;
             }
         }
         n.Json[f.Key] = arr;
+    }
+
+    /// <summary>Explains <c>Pick1 = …</c> and <c>count = …</c>: a name and an =, which no statement starts with.</summary>
+    private bool BareAssignment(SrsLine line)
+    {
+        var c = new SrsCursor(line);
+        c.Ws();
+        int st = c.P;
+        bool quoted = c.Peek() == '"';
+        var name = quoted ? c.TryString(out _) : c.TryIdent();
+        c.Ws();
+        if (name == null || c.Peek() != '=' || c.Peek(1) == '=' || (!quoted && IsKeyword(name))) return false;
+        c.P++;
+        Error(TextProblemCodes.Syntax, quoted || Execution.HereWord.Is(c.Rest)
+            ? $"To save the robot's position to a point, write SavePosition {SrsText.Name(name)}"
+            : $"A variable is written with a $: ${name} = …", line, st, line.Text.Length);
+        return true;
     }
 
     // ── $ statements: assignment and list operations ──────────────────────
@@ -1100,7 +1282,11 @@ internal sealed class SrsParser
         int st = c.P;
         c.P++;
         var name = c.TryIdent();
-        if (name == null) { Error(TextProblemCodes.Syntax, "Expected a variable name after $", c, st); return null; }
+        if (name == null)
+        {
+            Error(TextProblemCodes.Syntax, "Expected a variable name after $", c, st);
+            return null;
+        }
         var n = new StepNode { Line = line.Line, EndLine = line.EndLine, Span = SpanOf(line, st, c.P) };
         n.FieldSpans["variableName"] = SpanOf(line, st, c.P);
         n.Json["variableName"] = name;
@@ -1112,7 +1298,6 @@ internal sealed class SrsParser
             c.P++;
             var (idx, is_) = c.ScanExpr();
             if (!c.TryChar(']')) { Error(TextProblemCodes.Syntax, "Expected ]", c, c.P); return null; }
-            ListIndex(line, n, idx, is_);
             string? field = null;
             if (c.Peek() == '.')
             {
@@ -1124,6 +1309,7 @@ internal sealed class SrsParser
             if (c.Peek() != '=' || c.Peek(1) == '=') { Error(TextProblemCodes.Syntax, "Expected = and a value", c, c.P); return null; }
             c.P++;
             var (rhs, rs) = c.ScanExpr(stopComma: false);
+            ListIndex(line, n, idx, is_);
             if (field != null)
             {
                 n.Json["listAction"] = "setField";
@@ -1153,9 +1339,37 @@ internal sealed class SrsParser
             {
                 var sc = new SrsCursor(line, rs);
                 var s = sc.TryString(out _);
-                if (s != null && sc.AtEnd) { n.Json["variableExpr"] = s; n.RhsIsString = true; return n; }
+                if (s != null && sc.AtEnd)
+                {
+                    n.Json["variableExpr"] = s;
+                    n.RhsIsString = true;
+                    // $p = "Pick 1" — linked by id like a move's target, so renaming the point is safe.
+                    if (IsPointVar(name) && !s.Contains('$') && !s.Contains('{') && !s.Contains('['))
+                    {
+                        var m = _names.Resolve(SrsRefKind.Point, s);
+                        if (m.Ambiguous) Error(TextProblemCodes.AmbiguousName, NameResolver.AmbiguousMessage("point", s, m.Candidates), line, rs, rs + rest.Length);
+                        else if (m.Item?.Id is { Length: > 0 } id)
+                        {
+                            n.Json["pointId"] = id;
+                            var saved = _names.NameOf(SrsRefKind.Point, id) ?? s;
+                            n.Json["pointName"] = saved;
+                            n.Json["variableExpr"] = saved;
+                        }
+                        else Warn(NameResolver.UnknownCode(SrsRefKind.Point), $"No point named '{s}' — the name is kept; create it, then the step links to it", line, rs, rs + rest.Length);
+                    }
+                    return n;
+                }
             }
             if (rest.Length == 0) { Error(TextProblemCodes.MissingArgument, "Expected a value after =", line, rs, rs + 1); return n; }
+            // $p = (x=1, z=3) — axes of a Point variable; the ones left out keep their value.
+            if (IsTuple(rest) && MayBePoint(name, line, rs))
+            {
+                n.Type = StepType.ListOp;
+                n.Json["listAction"] = "set";
+                n.Json["listIndex"] = 0;
+                n.Json["listFields"] = ParseFieldTuple(line, rest, rs);
+                return n;
+            }
             if (CheckExpr(line, rest, rs)) n.Json["variableExpr"] = rest;
             return n;
         }
@@ -1166,6 +1380,21 @@ internal sealed class SrsParser
             int ms = c.P;
             var method = c.TryIdent();
             var canon = ListMethods.FirstOrDefault(m => m.Equals(method, StringComparison.OrdinalIgnoreCase));
+            c.Ws();
+            if (canon == null && method != null && c.Peek() == '=' && c.Peek(1) != '=' && ListVar.IsAxis(method) && MayBePoint(name, line, ms))
+            {
+                // $p.z = 30 — one axis of a Point variable.
+                c.P++;
+                var (axis, xs) = c.ScanExpr(stopComma: false);
+                n.Type = StepType.SetVariable;
+                n.Json["variableName"] = $"{name}.{method.ToLowerInvariant()}";
+                n.RhsSpan = SpanOf(line, xs, xs + axis.Length);
+                n.FieldSpans["variableExpr"] = n.RhsSpan;
+                if (axis.Length == 0) Error(TextProblemCodes.MissingArgument, "Expected a value after =", line, xs, xs + 1);
+                else if (CheckExpr(line, axis, xs)) n.Json["variableExpr"] = axis;
+                ExpectEnd(c);
+                return n;
+            }
             if (canon == null)
             {
                 var guess = method != null ? SrsText.DidYouMean(method, ListMethods) : null;
@@ -1198,6 +1427,18 @@ internal sealed class SrsParser
 
         Error(TextProblemCodes.Syntax, $"Expected = (assign), [i] = (set an element) or .append(…) and the like after ${name}", c, c.P);
         return null;
+    }
+
+    /// <summary>False (with the problem reported) when the variable is declared here as something other
+    /// than a point. One declared elsewhere — a routine shares its caller's variables — may be one.</summary>
+    private bool MayBePoint(string name, SrsLine line, int at)
+    {
+        var v = _doc.Vars.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (v == null || v.With != null || v.Json["isPoint"] != null) return true;
+        Error(TextProblemCodes.Syntax, v.Json["items"] != null
+            ? $"${name} is a list: say which element, like ${name}[0]"
+            : $"${name} is not a point", line, at, line.Text.Length);
+        return false;
     }
 
     private void ListIndex(SrsLine line, StepNode n, string text, int st)
@@ -1890,6 +2131,21 @@ internal sealed class SrsParser
 
     // ── Required fields ────────────────────────────────────────────────────
 
+    /// <summary>What a step is missing, in words: "a condition", "an action: start, stop or reset".</summary>
+    internal static string Needed(StepSpec spec, FieldSpec f)
+    {
+        if (f.Kind == K.ListVar) return f.Key == "recordVariableName"
+            ? $"a list to record into, for example {spec.Keyword} $samples"
+            : "a list variable, written with its $";
+        // "Via point" → "via point", but "URL" stays.
+        string label = f.Label.Length > 1 && char.IsUpper(f.Label[1]) ? f.Label : f.Label[..1].ToLowerInvariant() + f.Label[1..];
+        string what = ("aeio".Contains(label[0]) ? "an " : "a ") + label;
+        if (f.Options is { Count: > 1 and <= 8 } o)
+            what += ": " + string.Join(", ", o.Take(o.Count - 1).Select(x => x.Value)) + " or " + o[^1].Value;
+        else if (f.Kind == K.VarWrite) what += ", written with its $";
+        return f.Arg.Length > 0 ? $"{what} ({f.Arg}=…)" : what;
+    }
+
     private void CheckRequired(StepNode n)
     {
         if (n.With != null) return; // machine-written: the @with carries what the sugar cannot
@@ -1908,7 +2164,7 @@ internal sealed class SrsParser
                 _doc.Problems.Add(new TextProblem
                 {
                     Line = span.Line, Col = span.Col, EndLine = span.EndLine, EndCol = span.EndCol, Severity = "error",
-                    Code = TextProblemCodes.MissingArgument, Message = $"{spec.Label} needs {f.Label.ToLowerInvariant()}", Source = "parse",
+                    Code = TextProblemCodes.MissingArgument, Message = $"{spec.Label} needs {Needed(spec, f)}", Source = "parse",
                 });
             }
         }

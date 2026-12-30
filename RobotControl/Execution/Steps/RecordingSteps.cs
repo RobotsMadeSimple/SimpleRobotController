@@ -7,8 +7,9 @@ namespace Controller.RobotControl.Execution
 {
     /// <summary>
     /// Recording + export program steps:
-    ///  • StartRecording — begin capturing a load cell into a target list variable.
-    ///  • StopRecording  — stop it and fill that list variable with the captured {t,v,r} records.
+    ///  • StartRecording — add a value to a list at an interval (<see cref="ValueRecordings"/>), or begin
+    ///    capturing a load cell into a target list variable.
+    ///  • StopRecording  — stop it; a load cell's list variable is filled with the captured {t,v,r} records.
     ///  • ExportData     — write one or more variables to a CSV/JSON file on the controller.
     /// Recording reuses <see cref="IoHistoryService"/> (so it also appears in the app's Recordings
     /// browser); the list variable is filled on Stop. Export writes to controller disk at a
@@ -28,11 +29,12 @@ namespace Controller.RobotControl.Execution
                 ? IoHistoryService.LoadCellKey(step.LoadCellDeviceId, pin)
                 : null;
 
-        /// <summary>Begin capturing the selected load cell into the named list variable.</summary>
+        /// <summary>Begin adding a value to the named list, or capturing the selected load cell into it.</summary>
         private sealed class StartRecordingStep : IStepHandler
         {
             public StepOutcome Execute(ProgramStep step, StepListFrame frame, ExecutionContext ctx)
             {
+                if (!string.IsNullOrWhiteSpace(step.RecordValueExpr)) return ctx.ValueRecordings.Start(step, ctx);
                 var channelKey = ChannelKey(step);
                 if (channelKey == null || string.IsNullOrWhiteSpace(step.RecordVariableName))
                     return StepOutcome.Advance; // nothing to record without a cell + a target variable
@@ -43,14 +45,24 @@ namespace Controller.RobotControl.Execution
             }
         }
 
-        /// <summary>Stop the recording for the selected load cell and store its samples as a list of {t,v,r}.</summary>
+        /// <summary>Stop the recording into the list, of the load cell, or all of them. A load cell's samples are
+        /// stored as a list of {t,v,r}.</summary>
         private sealed class StopRecordingStep : IStepHandler
         {
             public StepOutcome Execute(ProgramStep step, StepListFrame frame, ExecutionContext ctx)
             {
-                var channelKey = ChannelKey(step);
-                if (channelKey == null || !ctx.ProgramRecordings.TryGetValue(channelKey, out var h))
-                    return StepOutcome.Advance; // no active recording started by this program
+                if (ChannelKey(step) is { } channelKey) { StopLoadCell(channelKey, ctx); return StepOutcome.Advance; }
+                var list = step.RecordVariableName?.Trim().TrimStart('$');
+                ctx.ValueRecordings.Stop(list);
+                foreach (var (key, rec) in ctx.ProgramRecordings.ToList())
+                    if (string.IsNullOrEmpty(list) || rec.VarName.Trim().TrimStart('$').Equals(list, StringComparison.OrdinalIgnoreCase))
+                        StopLoadCell(key, ctx);
+                return StepOutcome.Advance;
+            }
+
+            private static void StopLoadCell(string channelKey, ExecutionContext ctx)
+            {
+                if (!ctx.ProgramRecordings.TryGetValue(channelKey, out var h)) return; // not started by this program
 
                 ctx.Controller.IoHistory.StopRecording(h.RecordingId);
                 var win = ctx.Controller.IoHistory.GetRecordingWindow(h.RecordingId, null, null, int.MaxValue);
@@ -58,7 +70,6 @@ namespace Controller.RobotControl.Execution
                     .Select(s => new ObjectRecord { ["t"] = s.T, ["v"] = s.V, ["r"] = s.R });
                 ctx.Vars.SetList(h.VarName, ListVar.OfRecords(records));
                 ctx.ProgramRecordings.Remove(channelKey);
-                return StepOutcome.Advance;
             }
         }
 

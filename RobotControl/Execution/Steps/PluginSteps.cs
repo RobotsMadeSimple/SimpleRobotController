@@ -254,7 +254,7 @@ namespace Controller.RobotControl.Execution
                 return true;
             }
 
-            if (MoveTargetResolver.TryParsePointsRef(t, out var refName, out var idxExpr) && vars.TryGetPointList(refName, out var list))
+            if (MoveTargetResolver.TryParsePointsRef(t, vars.IsPoint, out var refName, out var idxExpr) && vars.TryGetPointList(refName, out var list))
             {
                 if (list.Count == 0) { error = $"Points variable '{refName}' is empty or not set"; return false; }
                 int i = string.IsNullOrWhiteSpace(idxExpr) ? 0 : (int)Math.Round(ctx.Eval.Evaluate(idxExpr));
@@ -360,7 +360,7 @@ namespace Controller.RobotControl.Execution
 
                 case "point":
                 {
-                    if (!isList || list!.ElementType != ListElementType.Point) return "a point can only be written to a points list variable";
+                    if (!isList || list!.ElementType != ListElementType.Point) return "a point can only be written to a point or points list variable";
                     if (!TryPoint(value, out var p)) return $"expected a point {{x,y,z,rx,ry,rz}} or [6 numbers] but the plugin returned {Kind(value.ValueKind)}";
                     vars.SetList(name, ListVar.OfPoints([p]));
                     return null;

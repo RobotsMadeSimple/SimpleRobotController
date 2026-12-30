@@ -110,6 +110,8 @@ namespace Controller.RobotControl
         Indexed,
         /// <summary>The argument of a list function, <c>len($name)</c> — must be a list.</summary>
         ListArgument,
+        /// <summary><c>reachable($name)</c> — a point variable, or a text variable holding a saved point's name.</summary>
+        PointArgument,
         /// <summary>A word with no <c>$</c> that is not a literal, operator or function — evaluates to 0.</summary>
         BareWord,
         /// <summary>A function call (the name is the function name).</summary>
@@ -232,7 +234,7 @@ namespace Controller.RobotControl
         /// </summary>
         public static IEnumerable<string> ReferencedNames(string expr) =>
             References(expr)
-                .Where(r => r.Kind is ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument)
+                .Where(r => r.Kind is ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument or ExprRefKind.PointArgument)
                 .Select(r => r.Name)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -572,9 +574,18 @@ namespace Controller.RobotControl
 
             public string FullName => _joined[^1];
 
+            /// <summary>The pose when this is a Point variable on its own (<c>$p</c>), else null.</summary>
+            public ObjectRecord? Pose(in Env e) =>
+                _parts.Length == 1 && e.Lists != null && e.Lists.TryGetValue(_parts[0], out var lv) && lv.Single ? lv.Items[0] : null;
+
             public override double Eval(in Env e)
             {
                 var lists = e.Lists;
+
+                // $p.x — an axis of a Point variable.
+                if (_parts.Length == 2 && lists != null && lists.TryGetValue(_parts[0], out var point) && point.Single &&
+                    ListVar.IsAxis(_parts[1]))
+                    return point.Items[0].TryGetValue(_parts[1], out double axis) ? axis : 0;
 
                 // .length / .count — element count of any list variable. Only when the name
                 // really is a list; otherwise dotted-name lookup below gets a try (an IO key
@@ -914,6 +925,9 @@ namespace Controller.RobotControl
             w.Equals("or",  StringComparison.OrdinalIgnoreCase) ||
             w.Equals("not", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>The × ÷ − of a phone keyboard, as the operator they stand for.</summary>
+        internal static char PlainOperator(char c) => c switch { '×' => '*', '÷' => '/', '−' => '-', _ => c };
+
         private static List<Token> Tokenize(string expr)
         {
             var tokens = new List<Token>();
@@ -921,7 +935,7 @@ namespace Controller.RobotControl
 
             while (i < expr.Length)
             {
-                char c = expr[i];
+                char c = PlainOperator(expr[i]);
 
                 // Whitespace, and braces: the shared template input lets users type "{$x + 1}"
                 // into numeric fields, so braces have always been skipped here.

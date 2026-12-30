@@ -49,7 +49,7 @@ you learn in one carries over to the other. Flow control and assignment use fami
 
 ```srs
 #!srs 1
-var count = 0              # Parts placed this run
+var $count = 0              # Parts placed this run
 
 ## Setup
 SetTool Gripper
@@ -68,7 +68,7 @@ status "Placed {$count} parts"
 
 Reading it from the top:
 
-1. `var count = 0` declares a number variable. The comment after it becomes its description.
+1. `var $count = 0` declares a number variable. The comment after it becomes its description.
 2. `## Setup` is a section header — it is not executed, it organises the program.
 3. `SetTool Gripper` makes the gripper's tool frame active, so points are reached with the
    gripper tip. `SetSpeedL` sets the default linear speed for the moves that follow.

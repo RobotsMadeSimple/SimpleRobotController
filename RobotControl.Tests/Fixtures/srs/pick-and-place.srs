@@ -1,15 +1,15 @@
 #!srs 1
-var count = 0  # Parts placed this run
-var ok: bool = off
-var grams = 0
-var target = 25  # Fill weight (g)
-var parts: list point
-var msg: string
+var $count = 0  # Parts placed this run
+var $ok: bool = off
+var $grams = 0
+var $target = 25  # Fill weight (g)
+var $parts: list[point]
+var $msg: string
 
 ## Setup
 SetTool Gripper
 SetSpeedL 200, accel=800, decel=800
-prompt "Load the tray and press Start", buttons=("Start", "Cancel"), result=$ok
+prompt "Load the tray and press Start", buttons=["Start", "Cancel"], result=$ok
 if $ok == 1
   exit "Cancelled by operator"
 end

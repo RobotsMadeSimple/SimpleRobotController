@@ -156,9 +156,9 @@ public class ReconcilerTests
     [Fact]
     public void VariablesMatchByName()
     {
-        var b = Base("var a = 1\nvar b = $robot.z");
+        var b = Base("var $a = 1\nvar $b = $robot.z");
         b.Variables![1].Value = 42; // last known value
-        var e = Edit(b, "var b = $robot.z\nvar c = 3\nvar a = 2");
+        var e = Edit(b, "var $b = $robot.z\nvar $c = 3\nvar $a = 2");
         Assert.Equal(b.Variables[1].Id, e.Variables![0].Id);
         Assert.Equal(42, e.Variables[0].Value);
         Assert.Equal(b.Variables[0].Id, e.Variables[2].Id);

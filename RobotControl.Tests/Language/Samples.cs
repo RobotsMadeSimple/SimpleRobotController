@@ -5,17 +5,17 @@ internal static class Samples
 {
     public const string PickAndPlace = """
 #!srs 1
-var count = 0  # Parts placed this run
-var ok: bool = off
-var grams = 0
-var target = 25  # Fill weight (g)
-var parts: list point
-var msg: string
+var $count = 0  # Parts placed this run
+var $ok: bool = off
+var $grams = 0
+var $target = 25  # Fill weight (g)
+var $parts: list[point]
+var $msg: string
 
 ## Setup
 SetTool Gripper
 SetSpeedL 200, accel=800, decel=800
-prompt "Load the tray and press Start", buttons=("Start", "Cancel"), result=$ok
+prompt "Load the tray and press Start", buttons=["Start", "Cancel"], result=$ok
 if $ok == 1
   exit "Cancelled by operator"
 end
@@ -51,40 +51,44 @@ status "Placed {$count} parts"
 
     public const string EveryStatement = """
 #!srs 1
-var count = 0
-var ok: bool = on
-var label: string = "Bin {$i}"
-var pts: list point = ((x=1, y=2, z=3), (x=4, rz=90))
-var vals: list number = (1, 2.5, 3)
-var flags: list bool = (on, off)
-var cells: list record = ((row=0, col=1), (row=1, col=0))
-var photo: image
-var lap: stopwatch
-var startZ = $robot.z
-computed area = $count * 2
-computed ready: bool = $area > 100 and $ok
-global persistent monitor var runs = 0
-input var speed = 100
-param in height = 20
-param out found: bool = off
-param inout tally = 0
-var hit = 0
-var hitPts: list point
-var late: bool = off
-var choice = 0
-var qty = 0
-var r = 0
-var c = 0
-var i = 0
-var n = 0
-var delay = 100
-var code: string
-var move = 0
-var x = 0
-var w = 0
-var rec: list record
-var copy: list number
-var jhome: list record
+var $count = 0
+var $ok: bool = on
+var $label: string = "Bin {$i}"
+var $pts: list[point] = [(x=1, y=2, z=3), (x=4, rz=90)]
+var $vals: list[number] = [1, 2.5, 3]
+var $flags: list[bool] = [on, off]
+var $cells: list[record] = [(row=0, col=1), (row=1, col=0)]
+var $photo: image
+var $lap: stopwatch
+var $startZ = $robot.z
+computed $area = $count * 2
+computed $ready: bool = $area > 100 and $ok
+global persistent monitor var $runs = 0
+input var $speed = 100
+param in $height = 20
+param out $found: bool = off
+param inout $tally = 0
+var $hit = 0
+var $hitPts: list[point]
+var $spot: point = (x=250, z=120, rz=90)
+var $origin: point
+persistent var $parked: point
+param in $where: point
+var $late: bool = off
+var $choice = 0
+var $qty = 0
+var $r = 0
+var $c = 0
+var $i = 0
+var $n = 0
+var $delay = 100
+var $code: string
+var $move = 0
+var $x = 0
+var $w = 0
+var $rec: list[record]
+var $copy: list[number]
+var $jhome: list[record]
 
 ## Motion
 @name "Approach"
@@ -104,7 +108,7 @@ MoveJoints $jhome[0], j4=($n * 2), profile=scurve, until=$io.Nano.Load >= 10
 MoveAbsJ (jointsOf($pts[0])), speed=30
 MoveL Pick1, profile=scurve
 JumpJ Place1, z=50, profile=trapezoid
-SavePosition $jhome, mode=append, source=joints
+$jhome.append(hereJoints)
 $ok = reachable($pts[0]) and reachable("Pick 1", "Gripper")
 $x = jointsOf(grid("Tray", $r, $c)).j2 + jointsOf($pts[1], "", "Fixture1")[3]
 $w = poseOf($jhome[0], "none", $label).z
@@ -113,6 +117,16 @@ if not reachable(stack("Bins", $i))
 end
 $jhome.append(jointsOf(poseOf($jhome[0])))
 MoveL "bin{$i}"
+$spot = (x=300, y=$n)
+$spot.z = $spot.z + 10
+$spot = here
+$spot = $pts[$i]
+$spot = "Pick 1"
+MoveL $spot, offset=(z=50)
+MoveL x=100, y=$n, z=($n * 2), speed=50
+JumpL (x=100, y=50, z=20), z=80
+SavePosition $parked
+$ok = reachable($spot)
 MoveC Place1, via=Pick1, speed=50, tolerance=0.1
 ThreadMove distance=10, pitch=0.5, peck=on, peckDepth=2, peckRetract=1, exitHeight=5, reverseOut=on
 RunHoming
@@ -121,6 +135,10 @@ SetJointPosition J1, ($n * 0.1)
 CncProgram "part.dxf", safeZ=5
 GcodeProgram "part.nc"
 GcodeProgram text="G21 G90\nG1 X10 F600"
+GcodeProgram "part.nc", zero=current
+GcodeProgram "part.nc", local=Fixture1
+GcodeProgram "part.nc", a=joint4
+GcodeProgram "part.nc", a=aux, device=AUX_1, axis=2
 SetSpeedL 200, accel=500, decel=500
 SetSpeedJ 50
 SetBlendRadius 5
@@ -128,8 +146,8 @@ SetSpeedFactor 50
 SetTool Gripper
 SetLocal Fixture1
 ClearLocal
-SavePosition $pts, mode=append
-SavePosition point Pick1
+$pts.append(here)
+SavePosition Pick1
 
 ## I/O
 SetOutput stb 1 on
@@ -198,7 +216,7 @@ default
 end
 try retry=2, delay=500ms
   raise "No part at slot {$i}", code=noPart
-catch $label, code=$code, only=(waitTimeout, httpFailed)
+catch $label, code=$code, only=[waitTimeout, httpFailed]
   status warning "{$label}"
 end
 exit "Done after {$count} parts"
@@ -243,7 +261,7 @@ end
 HttpReceive "checkers", timeout=60s
   receive "x" -> $x
 end
-prompt "Load the tray, then continue", title="Setup", buttons=("Continue", "Skip"), result=$choice
+prompt "Load the tray, then continue", title="Setup", buttons=["Continue", "Skip"], result=$choice
 prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty, timeout=60s, onTimeout=0
 plugin scale.weigh, timeout=5s
   samples = $n * 2

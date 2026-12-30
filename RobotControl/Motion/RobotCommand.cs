@@ -95,6 +95,9 @@ public class RobotCommand
     [JsonIgnore]
     public double? TrackTravel { get; set; }
 
+    /// <summary>A MoveL that turns an auxiliary axis at the same time (G-code's A word).</summary>
+    [JsonIgnore] public Gcode.AxisTurn? Turn { get; set; }
+
     /// <summary>
     /// Optional status update attached to this command.
     /// When the command is dequeued and starts executing the update is applied

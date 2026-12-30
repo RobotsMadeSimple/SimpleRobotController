@@ -1,8 +1,8 @@
 #!srs 1
 @program {"name": "Inspect and Sort", "description": "Inspect a part and sort it by result"}
-var grade = 0
-monitor var passed = 0
-monitor var rejected = 0
+var $grade = 0
+monitor var $passed = 0
+monitor var $rejected = 0
 
 ## Inspect
 SetTool Probe

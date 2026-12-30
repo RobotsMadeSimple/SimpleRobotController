@@ -75,6 +75,8 @@ internal sealed class ProgramCycleCommands
         var name  = built?.Name ?? p.ProgramName;
         if (built != null)
         {
+            if (_robot.GcodeStreamActive) // a live G-code stream owns the motion queue
+                throw new InvalidOperationException("A G-code stream is running. Stop it before starting a program.");
             if (_executor?.IsPaused == true && _executor.CurrentProgramName == name)
                 _executor.Resume();
             else

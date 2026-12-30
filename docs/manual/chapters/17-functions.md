@@ -29,6 +29,6 @@ properties and the IO names.
   `stack("S", i)`) or joints (`$j[i]` with `j1…j4`, `jointsOf(…)`), not numbers, and use the robot's
   own kinematics and joint limits (SPEL+ `TargetOK`, RAPID `CalcJointT` / `CalcRobT`). `jointsOf` and
   `poseOf` are read one component at a time — `.j1`…`.j4`, `.x`…`.rz` — except where a step takes a
-  whole value (Move to Joints, a List step's value). See [Expressions](#expressions).
+  whole value (Move to Joints, a list's value in Set Variable). See [Expressions](#expressions).
 - A running plugin's functions are called as `<pluginId>.<name>(…)`, its properties read as
   `$<pluginId>.<name>` — see [Plugins](#plugins).

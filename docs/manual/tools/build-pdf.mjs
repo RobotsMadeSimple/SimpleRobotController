@@ -172,6 +172,8 @@ ${s.params.map(p => {
     return `<tr><td><b>${esc(p.label)}</b>${p.required ? '<span class="req" title="required">*</span>' : ""}${p.expression ? ' <span class="fx">fx</span>' : ""}${p.help ? `<div class="small">${esc(p.help)}</div>` : ""}${when}</td>
 <td><code>${esc(p.inText)}</code></td><td>${esc(p.value)}${opts}${range}</td><td>${esc(p.unit)}</td><td>${p.default !== "" ? `<code>${esc(p.default)}</code>` : ""}</td></tr>`;
   }).join("")}</tbody></table>` : `<p class="small">No parameters.</p>`;
+  const forms = s.params.flatMap(p => p.forms ?? []);
+  const targets = forms.length ? `<div class="ref-label">Ways to write the target</div><table class="params"><tbody>${forms.map(f => `<tr><td><code>${esc(f.srs)}</code></td><td>${esc(f.text)}</td></tr>`).join("")}</tbody></table><p class="small">See <a href="#points">Points, Frames and Tools</a> for how grids and stacks count.</p>` : "";
   const bodies = s.bodies.length ? `<p class="small">Contains steps: ${s.bodies.map(esc).join(", ")}.</p>` : "";
   const errors = s.errors.length ? `<table class="errs"><thead><tr><th>Code</th><th>Kind</th><th>When</th></tr></thead><tbody>${s.errors.map(e => `<tr><td><code>${esc(e.code)}</code></td><td>${e.catchable ? '<span class="yes">catchable</span>' : '<span class="no">fatal</span>'}</td><td>${inline(e.when)}</td></tr>`).join("")}</tbody></table>` : `<p class="small">This step raises no runtime error codes of its own.</p>`;
   const shot = path.join(ROOT, s.example.screen);
@@ -181,7 +183,7 @@ ${s.params.map(p => {
 <div class="ref-meta"><span>${esc(s.categoryLabel)}</span><span>Background programs: ${yesNo(s.background)}</span>${s.aliases.length ? `<span>Also: ${s.aliases.map(esc).join(", ")}</span>` : ""}</div>
 <p class="ref-desc">${esc(s.description)}</p>
 <div class="ref-label">Syntax</div><pre class="syntax">${esc(s.syntax)}</pre>
-<div class="ref-label">Parameters</div>${params}${bodies}
+<div class="ref-label">Parameters</div>${params}${targets}${bodies}
 ${s.notes.length ? `<div class="ref-label">Description and notes</div><ul class="notes">${s.notes.map(n => `<li>${inline(n, { link })}</li>`).join("")}</ul>` : ""}
 <div class="ref-label">Errors</div>${errors}
 <div class="ref-label">Example</div><div class="example">${blocks}<div class="ex-text"><div class="ex-label">Text</div>${code("srs", s.example.srs)}</div></div>

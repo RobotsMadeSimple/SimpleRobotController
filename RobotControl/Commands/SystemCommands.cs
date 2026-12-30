@@ -77,7 +77,7 @@ internal sealed class SystemCommands
 
         // Aux axis positions (linear mm per axis, keyed "<deviceId>:<axisIndex>") so the 3D viewer can
         // animate position-driven mechanisms — a servo gripper's jaws, a silo lift — live from the
-        // broadcast. mm when the axis is Linear with mmPerRev set, else raw steps.
+        // broadcast. mm when the axis is Linear with mmPerRev set, degrees when it is Rotary, else raw steps.
         var auxAxes = new Dictionary<string, double>();
         // How many parts each Silo-role axis is holding right now, keyed the same "<deviceId>:<axisIndex>"
         // as auxAxes — so the 3D viewer can show a silo's live fill (not a permanently full stack).
@@ -88,6 +88,9 @@ internal sealed class SystemCommands
                 double denom = ax.StepsPerRev * (ax.GearRatio == 0 ? 1 : ax.GearRatio);
                 double mm = ax.AxisType == AuxAxisType.Linear && ax.MmPerRev > 0 && denom != 0
                     ? ax.Position * ax.MmPerRev / denom
+                    : ax.AxisType == AuxAxisType.Rotary && denom != 0
+                    // The position counts motor steps: an inverted axis counts down as it turns forwards.
+                    ? ax.Position * 360.0 / denom * (ax.InvertDirection ? -1 : 1)
                     : ax.Position;
                 auxAxes[$"{dev.DeviceId}:{ax.AxisIndex}"] = mm;
                 if (robot.AuxAxisManager.GetAxisConfig(dev.DeviceId, ax.AxisIndex) is { Role: AuxAxisRole.Silo } silo)
@@ -140,6 +143,8 @@ internal sealed class SystemCommands
             joint2X = j2x,
             joint2Z = j2z,
             joint4Angle = j4,
+            // Joint 4 drives something other than the wrist (a 3D view must not turn the tool with it).
+            joint4Separate = robot.Joint4Separate,
 
             poseX = pose?.X ?? 0,
             poseY = pose?.Y ?? 0,

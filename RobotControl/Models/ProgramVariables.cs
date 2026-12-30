@@ -72,6 +72,12 @@ public sealed class ListVar
     public ListElementType ElementType { get; init; }
     public List<ObjectRecord> Items { get; init; } = [];
 
+    /// <summary>
+    /// A Point variable: one pose, kept as a Point list of exactly one element so everything that
+    /// takes <c>$pts[i]</c> takes it too. Read as <c>$p.x</c>; <c>$p</c> on its own is the whole pose.
+    /// </summary>
+    public bool Single { get; init; }
+
     public int Count => Items.Count;
 
     /// <summary>
@@ -107,6 +113,8 @@ public sealed class ListVar
 
     /// <summary>Positional component access, which only a point list has an ordering for.</summary>
     private static readonly string[] PointAxes = ["x", "y", "z", "rx", "ry", "rz"];
+
+    public static bool IsAxis(string name) => PointAxes.Contains(name, StringComparer.OrdinalIgnoreCase);
 
     public static string? AxisName(int idx) =>
         idx >= 0 && idx < PointAxes.Length ? PointAxes[idx] : null;
@@ -152,6 +160,13 @@ public class ProgramVariable
     [JsonPropertyName("items")]
     public List<ObjectRecord>? Items { get; set; }
 
+    /// <summary>
+    /// When true, this variable is one point (x, y, z, rx, ry, rz) rather than a list:
+    /// <see cref="Items"/> holds that one element and <see cref="ElementType"/> is Point.
+    /// </summary>
+    [JsonPropertyName("isPoint")]
+    public bool? IsPoint { get; set; }
+
     /// <summary>Shape of each element in <see cref="Items"/>. Absent reads as Record.</summary>
     [JsonPropertyName("elementType")]
     public ListElementType? ElementType { get; set; }
@@ -180,6 +195,12 @@ public class ProgramVariable
     /// </summary>
     public ListVar? ToListVar()
     {
+        if (IsPoint == true)
+            return new ListVar
+            {
+                ElementType = ListElementType.Point, Single = true,
+                Items = [Items is { Count: > 0 } ? Items[0] : ObjectRecord.FromPoint(new Vector6Val())],
+            };
         if (Items != null)
             return new ListVar { ElementType = ElementType ?? ListElementType.Record, Items = Items };
         if (Points  != null) return ListVar.OfPoints(Points);

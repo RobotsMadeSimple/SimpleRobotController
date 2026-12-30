@@ -10,7 +10,7 @@ namespace Controller.RobotControl.Hosting
     /// <summary>
     /// A GRBL-style raw-TCP G-code stream: point any sender (UGS, Candle, bCNC, netcat, a script)
     /// at this port, send one line per move, get "ok" / "error:…" back. Realtime single bytes are
-    /// honoured anywhere in the stream: '?' status, '!' or 0x18 stop. One active session at a time
+    /// honoured anywhere in the stream: '?' status, '!' or 0x18 stop, '~' continue. One active session at a time
     /// (enforced by <see cref="GcodeStreamSession"/>); a second connection is told and closed.
     /// </summary>
     internal sealed class GcodeTcpServer
@@ -64,10 +64,12 @@ namespace Controller.RobotControl.Hosting
             using (client)
             using (var stream = client.GetStream())
             {
+                // Replies come from the session's thread and status reports from this one.
+                var writeLock = new object();
                 void Write(string s)
                 {
                     var b = Encoding.ASCII.GetBytes(s + "\r\n");
-                    try { stream.Write(b, 0, b.Length); } catch { }
+                    try { lock (writeLock) stream.Write(b, 0, b.Length); } catch { }
                 }
 
                 if (!GcodeStreamSession.TryCreate(_robot, out var session, out var err))
@@ -76,10 +78,11 @@ namespace Controller.RobotControl.Hosting
                     return;
                 }
 
+                using var stopping = _cts.Token.Register(client.Close);
                 using (var s = session!)
-                using (var linkCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
                 {
                     Write(GcodeStreamSession.Banner);
+                    s.Start(Write);
                     var buffer  = new byte[2048];
                     var pending = new StringBuilder();
                     try
@@ -90,15 +93,22 @@ namespace Controller.RobotControl.Hosting
                             for (int i = 0; i < n; i++)
                             {
                                 char c = (char)buffer[i];
-                                if (c == '?')                    { Write(s.Status()); continue; }
-                                if (c == '!' || c == '\x18')     { s.Stop(); Write("ok"); continue; }
-                                if (c == '\n')                   { Write(s.Feed(pending.ToString(), linkCts.Token)); pending.Clear(); }
-                                else if (c != '\r')              pending.Append(c);
+                                if (c == '?')                { Write(s.Status()); continue; }
+                                if (c == '!' || c == '\x18') { s.Stop(); continue; }
+                                if (c == '~')                { s.Continue(); continue; }
+                                if (c == '\n')
+                                {
+                                    var line = pending.ToString();
+                                    pending.Clear();
+                                    if (s.Submit(line)) continue;
+                                    Write("error:Too many lines waiting");
+                                    return;
+                                }
+                                if (c != '\r' && pending.Length < 1024) pending.Append(c);
                             }
                         }
                     }
                     catch { /* client disconnected or reset */ }
-                    finally { linkCts.Cancel(); }
                 }
             }
         }

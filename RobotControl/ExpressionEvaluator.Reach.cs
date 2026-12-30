@@ -76,6 +76,11 @@ namespace Controller.RobotControl
                     (value, var et) = el.Element(env);
                     kind = et.ToString();
                     return true;
+                case VarNode v when v.Pose(env) is { } pose:
+                    value = new ObjectRecord();
+                    foreach (var (k, a) in pose) value[k] = a;
+                    kind = nameof(ListElementType.Point);
+                    return true;
             }
             return false;
         }
@@ -189,6 +194,12 @@ namespace Controller.RobotControl
 
             public override Vector6 Pose(in Env e, IMotionQueries q, string fn)
             {
+                // $p — a Point variable is the pose itself, not a name.
+                if (_name.IsVar && e.Lists != null && e.Lists.TryGetValue(_name.Text, out var lv) && lv.Single)
+                {
+                    var v = lv.Items[0].ToPoint();
+                    return new Vector6(v.X, v.Y, v.Z, v.RX, v.RY, v.RZ);
+                }
                 var name = _name.Resolve(e).Trim();
                 if (name.Length > 0 && q.TryPoint(name, out var p)) return p;
                 throw new ExpressionRuntimeException(ErrorCodes.PointNotFound, $"{fn}(): no saved point named '{name}'", Pos);
@@ -197,7 +208,10 @@ namespace Controller.RobotControl
             public override Vector6 Joints(in Env e, IMotionQueries q, string fn) =>
                 throw new ExpressionParseException($"{fn}() takes joint values ($j[i] or jointsOf(…)), not a saved point", Pos);
 
-            public override void Collect(List<ExprRef> refs) => _name.Collect(refs);
+            public override void Collect(List<ExprRef> refs)
+            {
+                if (_name.IsVar) refs.Add(new ExprRef(ExprRefKind.PointArgument, _name.Text, [_name.Text], Pos));
+            }
         }
 
         /// <summary><c>grid("Tray", row, col)</c>, <c>grid("Tray", index)</c> or <c>stack("Pallet", index)</c> —
@@ -451,7 +465,7 @@ namespace Controller.RobotControl
                 var tok = Cur;
                 string what = kind == ReachKind.PoseOf
                     ? "joint values: $j[i] (an Objects list with j1…j4) or jointsOf(…)"
-                    : "a point: $pts[i], \"Name\", grid(\"Grid\", row, col), stack(\"Stack\", i) or poseOf(…)";
+                    : "a point: $p, $pts[i], \"Name\", grid(\"Grid\", row, col), stack(\"Stack\", i) or poseOf(…)";
 
                 if (tok.Type == TokType.Variable)
                 {

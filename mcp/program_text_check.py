@@ -15,7 +15,7 @@ NAME = "_mcp_text_check"
 failures = []
 
 TEXT = """#!srs 1
-var n = 0
+var $n = 0
 
 ## Count up
 repeat 3 as $i

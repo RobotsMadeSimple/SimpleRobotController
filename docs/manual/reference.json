@@ -2,7 +2,7 @@
   "generatedFrom": {
     "catalogVersion": 1,
     "languageVersion": 1,
-    "generatedAt": "2026-11-11"
+    "generatedAt": "2026-12-24"
   },
   "categories": [
     {
@@ -20,6 +20,7 @@
         "RunHoming",
         "SetJointPosition",
         "CncProgram",
+        "GcodeProgram",
         "SavePosition"
       ]
     },
@@ -79,6 +80,7 @@
         "StartRecording",
         "StopRecording",
         "ExportData",
+        "SerialCommand",
         "AuxMove",
         "AuxContinuous",
         "AuxStop",
@@ -142,7 +144,7 @@
       "category": "motion",
       "categoryLabel": "Motion",
       "description": "Move to a target in a straight line.",
-      "syntax": "MoveL <target>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]",
+      "syntax": "MoveL <target | x=…, y=…, z=…>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]",
       "background": false,
       "body": null,
       "bodies": [],
@@ -162,8 +164,42 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-          "group": "Target"
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+          "group": "Target",
+          "forms": [
+            {
+              "srs": "MoveL Pick1",
+              "text": "A saved point"
+            },
+            {
+              "srs": "MoveL grid Tray[1, 2]",
+              "text": "A grid cell by row and column, counted from 0"
+            },
+            {
+              "srs": "MoveL grid Tray[6]",
+              "text": "A grid cell by its number"
+            },
+            {
+              "srs": "MoveL stack Bins[0]",
+              "text": "A stack slot, counted from 0"
+            },
+            {
+              "srs": "MoveL x=250, y=40, z=120, rz=90",
+              "text": "A position. An axis left out stays where it is"
+            },
+            {
+              "srs": "MoveL $pick",
+              "text": "A point variable"
+            },
+            {
+              "srs": "MoveL $pts[$i]",
+              "text": "One point of a list"
+            },
+            {
+              "srs": "MoveL here, offset=(z=20)",
+              "text": "From where the robot is now"
+            }
+          ]
         },
         {
           "key": "speed",
@@ -536,7 +572,7 @@
       "category": "motion",
       "categoryLabel": "Motion",
       "description": "Move to a target by joint interpolation.",
-      "syntax": "MoveJ <target>[, speed=…][, offset=(…)][, profile=scurve][, until=…]",
+      "syntax": "MoveJ <target | x=…, y=…, z=…>[, speed=…][, offset=(…)][, profile=scurve][, until=…]",
       "background": false,
       "body": null,
       "bodies": [],
@@ -556,8 +592,42 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-          "group": "Target"
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+          "group": "Target",
+          "forms": [
+            {
+              "srs": "MoveJ Pick1",
+              "text": "A saved point"
+            },
+            {
+              "srs": "MoveJ grid Tray[1, 2]",
+              "text": "A grid cell by row and column, counted from 0"
+            },
+            {
+              "srs": "MoveJ grid Tray[6]",
+              "text": "A grid cell by its number"
+            },
+            {
+              "srs": "MoveJ stack Bins[0]",
+              "text": "A stack slot, counted from 0"
+            },
+            {
+              "srs": "MoveJ x=250, y=40, z=120, rz=90",
+              "text": "A position. An axis left out stays where it is"
+            },
+            {
+              "srs": "MoveJ $pick",
+              "text": "A point variable"
+            },
+            {
+              "srs": "MoveJ $pts[$i]",
+              "text": "One point of a list"
+            },
+            {
+              "srs": "MoveJ here, offset=(z=20)",
+              "text": "From where the robot is now"
+            }
+          ]
         },
         {
           "key": "speed",
@@ -1185,7 +1255,7 @@
         }
       ],
       "example": {
-        "srs": "var home: list record\nSavePosition $home, source=joints\nMoveJoints j1=90, j2=250, j3=120, j4=0, speed=50\nMoveJoints $home[0], j4=45, profile=scurve",
+        "srs": "var $home: list[record]\n$home.append(hereJoints)\nMoveJoints j1=90, j2=250, j3=120, j4=0, speed=50\nMoveJoints $home[0], j4=45, profile=scurve",
         "screen": "screens/ref-MoveJoints.png"
       },
       "seeAlso": [
@@ -1235,8 +1305,42 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-          "group": "Target"
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+          "group": "Target",
+          "forms": [
+            {
+              "srs": "JumpL Pick1, z=60",
+              "text": "A saved point"
+            },
+            {
+              "srs": "JumpL grid Tray[1, 2], z=60",
+              "text": "A grid cell by row and column, counted from 0"
+            },
+            {
+              "srs": "JumpL grid Tray[6], z=60",
+              "text": "A grid cell by its number"
+            },
+            {
+              "srs": "JumpL stack Bins[0], z=60",
+              "text": "A stack slot, counted from 0"
+            },
+            {
+              "srs": "JumpL (x=250, y=40, z=20, rz=90), z=60",
+              "text": "A position. An axis left out stays where it is"
+            },
+            {
+              "srs": "JumpL $pick, z=60",
+              "text": "A point variable"
+            },
+            {
+              "srs": "JumpL $pts[$i], z=60",
+              "text": "One point of a list"
+            },
+            {
+              "srs": "JumpL here, offset=(z=20), z=60",
+              "text": "From where the robot is now"
+            }
+          ]
         },
         {
           "key": "jumpZ",
@@ -1672,8 +1776,42 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-          "group": "Target"
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+          "group": "Target",
+          "forms": [
+            {
+              "srs": "JumpJ Pick1, z=60",
+              "text": "A saved point"
+            },
+            {
+              "srs": "JumpJ grid Tray[1, 2], z=60",
+              "text": "A grid cell by row and column, counted from 0"
+            },
+            {
+              "srs": "JumpJ grid Tray[6], z=60",
+              "text": "A grid cell by its number"
+            },
+            {
+              "srs": "JumpJ stack Bins[0], z=60",
+              "text": "A stack slot, counted from 0"
+            },
+            {
+              "srs": "JumpJ (x=250, y=40, z=20, rz=90), z=60",
+              "text": "A position. An axis left out stays where it is"
+            },
+            {
+              "srs": "JumpJ $pick, z=60",
+              "text": "A point variable"
+            },
+            {
+              "srs": "JumpJ $pts[$i], z=60",
+              "text": "One point of a list"
+            },
+            {
+              "srs": "JumpJ here, offset=(z=20), z=60",
+              "text": "From where the robot is now"
+            }
+          ]
         },
         {
           "key": "jumpZ",
@@ -2061,8 +2199,42 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-          "group": "Target"
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+          "group": "Target",
+          "forms": [
+            {
+              "srs": "MoveC Pick1, via=Pick2",
+              "text": "A saved point"
+            },
+            {
+              "srs": "MoveC grid Tray[1, 2], via=Pick2",
+              "text": "A grid cell by row and column, counted from 0"
+            },
+            {
+              "srs": "MoveC grid Tray[6], via=Pick2",
+              "text": "A grid cell by its number"
+            },
+            {
+              "srs": "MoveC stack Bins[0], via=Pick2",
+              "text": "A stack slot, counted from 0"
+            },
+            {
+              "srs": "MoveC x=250, y=40, z=120, rz=90, via=Pick2",
+              "text": "A position. An axis left out stays where it is"
+            },
+            {
+              "srs": "MoveC $pick, via=Pick2",
+              "text": "A point variable"
+            },
+            {
+              "srs": "MoveC $pts[$i], via=Pick2",
+              "text": "One point of a list"
+            },
+            {
+              "srs": "MoveC here, offset=(z=20), via=Pick2",
+              "text": "From where the robot is now"
+            }
+          ]
         },
         {
           "key": "via",
@@ -2746,52 +2918,149 @@
       "chapter": "motion"
     },
     {
-      "type": "SavePosition",
-      "keyword": "SavePosition",
+      "type": "GcodeProgram",
+      "keyword": "GcodeProgram",
       "aliases": [],
-      "name": "Save Position",
+      "name": "G-code Program",
       "category": "motion",
       "categoryLabel": "Motion",
-      "description": "Store the current position (or joint values) in a list or a saved point.",
-      "syntax": "SavePosition $<list>[, mode=replace|append|insert|set][, index=…][, source=actual|target|joints] | SavePosition point <name>",
-      "background": true,
+      "description": "Run G-code from an uploaded file, or typed into the step.",
+      "syntax": "GcodeProgram \"<file>\"[, zero=robot|current][, local=…][, a=tool|joint4|aux][, $aux.<device>.<axis>] | GcodeProgram text=\"…\"",
+      "background": false,
       "body": null,
       "bodies": [],
       "params": [
         {
-          "key": "savePositionTo",
-          "label": "Save to",
-          "inText": "to=",
+          "key": "gcodeFile",
+          "label": "File",
+          "inText": "position 1",
+          "type": "Text",
+          "kind": "text",
+          "value": "text",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "A file uploaded on the G-code Files page.",
+          "group": "G-code"
+        },
+        {
+          "key": "gcodeText",
+          "label": "G-code",
+          "inText": "text=",
+          "type": "Text",
+          "kind": "text",
+          "value": "text",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "Used when no file is set.",
+          "group": "G-code"
+        },
+        {
+          "key": "gcodeZero",
+          "label": "Zero",
+          "inText": "zero=",
           "type": "Option",
           "kind": "enum",
-          "value": "variable | point",
+          "value": "active | robot | local | current",
           "unit": "",
-          "default": "variable",
+          "default": "active",
           "min": null,
           "max": null,
           "required": false,
           "expression": false,
           "options": [
             {
-              "value": "variable",
-              "label": "List variable"
+              "value": "active",
+              "label": "Active local frame, else the robot's zero"
             },
             {
-              "value": "point",
-              "label": "Saved point"
+              "value": "robot",
+              "label": "The robot's zero"
+            },
+            {
+              "value": "local",
+              "label": "A local frame"
+            },
+            {
+              "value": "current",
+              "label": "Where the tool is when the step starts"
             }
           ],
           "showIf": null,
-          "help": "",
-          "group": "Destination"
+          "help": "Where the file's X0 Y0 Z0 is. Naming a local frame is enough to use it.",
+          "group": "Zero"
         },
         {
-          "key": "variableName",
-          "label": "List variable",
-          "inText": "position 1",
-          "type": "List variable",
-          "kind": "listVar",
-          "value": "$list",
+          "key": "localId",
+          "label": "Local frame",
+          "inText": "local=",
+          "type": "Local frame",
+          "kind": "localRef",
+          "value": "local name",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "The frame the G-code's zero sits on.",
+          "group": "Zero"
+        },
+        {
+          "key": "gcodeAxis",
+          "label": "A Axis",
+          "inText": "a=",
+          "type": "Option",
+          "kind": "enum",
+          "value": "default | tool | joint4 | aux",
+          "unit": "",
+          "default": "default",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": [
+            {
+              "value": "default",
+              "label": "The robot's setting"
+            },
+            {
+              "value": "tool",
+              "label": "The tool"
+            },
+            {
+              "value": "joint4",
+              "label": "Joint 4, as an axis of its own"
+            },
+            {
+              "value": "aux",
+              "label": "An auxiliary axis"
+            }
+          ],
+          "showIf": null,
+          "help": "What the file's A (or C) drives.",
+          "group": "A Axis"
+        },
+        {
+          "key": "auxDeviceId",
+          "label": "Device",
+          "inText": "device=",
+          "type": "Device",
+          "kind": "deviceRef",
+          "value": "device name",
           "unit": "",
           "default": "",
           "min": null,
@@ -2800,18 +3069,117 @@
           "expression": false,
           "options": null,
           "showIf": {
-            "field": "savePositionTo",
+            "field": "gcodeAxis",
             "in": [
-              "variable"
+              "aux"
             ]
           },
-          "help": "A Points list for a position; an Objects list (fields j1…j4) for joint values.",
-          "group": "Destination"
+          "help": "The aux IO card.",
+          "group": "A Axis"
         },
+        {
+          "key": "auxAxisIndex",
+          "label": "Axis",
+          "inText": "axis=",
+          "type": "Integer",
+          "kind": "integer",
+          "value": "number",
+          "unit": "",
+          "default": "0",
+          "min": 0,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": {
+            "field": "gcodeAxis",
+            "in": [
+              "aux"
+            ]
+          },
+          "help": "An axis set up as Rotary (A in degrees) or Linear (A in mm).",
+          "group": "A Axis"
+        }
+      ],
+      "notes": [
+        "Runs G-code from a file on the robot, or typed into the step with `text=`. The [G-code manual](#gcode) lists the codes and explains zero, speed and corners.",
+        "The whole file is checked before the first move: a line that is not supported stops the step without moving. A point out of reach is found when the run gets to it.",
+        "`zero=` or `local=` says where the file's X0 Y0 Z0 is. The zero is fixed when the step starts.",
+        "`a=` says what an A in the file drives: the tool, joint 4 as an axis of its own, or an auxiliary axis (`$aux.Aux_Stepper.0`). Left out, the robot's own setting is used.",
+        "Each line of the file counts as a step in the program's progress. Run from step cannot start inside it."
+      ],
+      "errors": [
+        {
+          "code": "gcodeInvalid",
+          "label": "G-code can't be run",
+          "catchable": true,
+          "when": "The file does not exist, or a line is not supported (catchable)."
+        },
+        {
+          "code": "outOfReach",
+          "label": "Target out of reach",
+          "catchable": true,
+          "when": "The target cannot be reached — no inverse kinematics solution, or a joint would be outside its soft limits. Checked before the robot moves; catchable."
+        },
+        {
+          "code": "motionFault",
+          "label": "Motion fault",
+          "catchable": false,
+          "when": "The motion system reports a fault (fatal)."
+        },
+        {
+          "code": "jointLimit",
+          "label": "Joint limit",
+          "catchable": false,
+          "when": "A joint crosses its soft limit while the robot moves (fatal)."
+        },
+        {
+          "code": "driverDisconnected",
+          "label": "Driver disconnected",
+          "catchable": false,
+          "when": "The motor driver is not connected (fatal)."
+        }
+      ],
+      "example": {
+        "srs": "GcodeProgram \"bracket.nc\", local=Fixture1",
+        "screen": "screens/ref-GcodeProgram.png"
+      },
+      "seeAlso": [
+        {
+          "type": "CncProgram",
+          "name": "CNC Program",
+          "keyword": "CncProgram"
+        },
+        {
+          "type": "MoveL",
+          "name": "Move Linear",
+          "keyword": "MoveL"
+        },
+        {
+          "type": "SetLocal",
+          "name": "Set Local",
+          "keyword": "SetLocal"
+        }
+      ],
+      "chapter": "motion"
+    },
+    {
+      "type": "SavePosition",
+      "keyword": "SavePosition",
+      "aliases": [],
+      "name": "Save Position",
+      "category": "motion",
+      "categoryLabel": "Motion",
+      "description": "Save the robot's current position to a saved point.",
+      "syntax": "SavePosition <point>[, source=target]",
+      "background": true,
+      "body": null,
+      "bodies": [],
+      "params": [
         {
           "key": "pointId",
           "label": "Saved point",
-          "inText": "point=",
+          "inText": "position 1",
           "type": "Point",
           "kind": "pointRef",
           "value": "point name",
@@ -2828,71 +3196,7 @@
               "point"
             ]
           },
-          "help": "Overwritten (or created) with the current position; recorded in the points history.",
-          "group": "Destination"
-        },
-        {
-          "key": "savePositionMode",
-          "label": "Mode",
-          "inText": "mode=",
-          "type": "Option",
-          "kind": "enum",
-          "value": "replace | append | insert | set",
-          "unit": "",
-          "default": "replace",
-          "min": null,
-          "max": null,
-          "required": false,
-          "expression": false,
-          "options": [
-            {
-              "value": "replace",
-              "label": "Replace the list"
-            },
-            {
-              "value": "append",
-              "label": "Append"
-            },
-            {
-              "value": "insert",
-              "label": "Insert at index"
-            },
-            {
-              "value": "set",
-              "label": "Set at index"
-            }
-          ],
-          "showIf": {
-            "field": "savePositionTo",
-            "in": [
-              "variable"
-            ]
-          },
-          "help": "",
-          "group": "Destination"
-        },
-        {
-          "key": "savePositionIndex",
-          "label": "Index",
-          "inText": "index=",
-          "type": "Integer",
-          "kind": "integer",
-          "value": "number or (expr)",
-          "unit": "",
-          "default": "",
-          "min": 0,
-          "max": null,
-          "required": false,
-          "expression": true,
-          "options": null,
-          "showIf": {
-            "field": "savePositionMode",
-            "in": [
-              "insert",
-              "set"
-            ]
-          },
-          "help": "",
+          "help": "Overwritten (or created) with the position; recorded in the points history.",
           "group": "Destination"
         },
         {
@@ -2923,30 +3227,131 @@
             }
           ],
           "showIf": null,
-          "help": "Joint values go into an Objects list as {j1, j2, j3, j4} — what Move to Joints and poseOf() read.",
+          "help": "joints is only for the older form that saves to a variable.",
+          "group": "Destination"
+        },
+        {
+          "key": "savePositionTo",
+          "label": "Save to",
+          "inText": "to=",
+          "type": "Option",
+          "kind": "enum",
+          "value": "point | variable",
+          "unit": "",
+          "default": "variable",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": [
+            {
+              "value": "point",
+              "label": "Saved point"
+            },
+            {
+              "value": "variable",
+              "label": "Variable"
+            }
+          ],
+          "showIf": null,
+          "help": "variable is the older form; use Set Variable or List with here instead.",
+          "group": "Destination"
+        },
+        {
+          "key": "variableName",
+          "label": "Variable",
+          "inText": "var=",
+          "type": "List variable",
+          "kind": "listVar",
+          "value": "$list",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": {
+            "field": "savePositionTo",
+            "in": [
+              "variable"
+            ]
+          },
+          "help": "One point or a Points list for a position; an Objects list (fields j1…j4) for joint values.",
+          "group": "Destination"
+        },
+        {
+          "key": "savePositionMode",
+          "label": "List action",
+          "inText": "mode=",
+          "type": "Option",
+          "kind": "enum",
+          "value": "append | insert | set | replace",
+          "unit": "",
+          "default": "replace",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": [
+            {
+              "value": "append",
+              "label": "Append"
+            },
+            {
+              "value": "insert",
+              "label": "Insert at index"
+            },
+            {
+              "value": "set",
+              "label": "Set at index"
+            },
+            {
+              "value": "replace",
+              "label": "Replace the list"
+            }
+          ],
+          "showIf": {
+            "field": "savePositionTo",
+            "in": [
+              "variable"
+            ]
+          },
+          "help": "Only for a list; one point is always replaced.",
+          "group": "Destination"
+        },
+        {
+          "key": "savePositionIndex",
+          "label": "Index",
+          "inText": "index=",
+          "type": "Integer",
+          "kind": "integer",
+          "value": "number or (expr)",
+          "unit": "",
+          "default": "",
+          "min": 0,
+          "max": null,
+          "required": false,
+          "expression": true,
+          "options": null,
+          "showIf": {
+            "field": "savePositionMode",
+            "in": [
+              "insert",
+              "set"
+            ]
+          },
+          "help": "",
           "group": "Destination"
         }
       ],
       "notes": [
         "Stores where the robot is (\"Here\"), expressed in the program's active local frame, so a later move under the same local lands on the same spot.",
-        "Into a Points list: `mode=replace` (the list becomes exactly this pose), `append`, `insert` or `set` (at `index=`). A list that does not exist is created.",
-        "`SavePosition point <name>` overwrites a saved point (or creates it); the change is recorded in the points history.",
-        "`source=target` stores the last commanded target instead of the measured position.",
-        "`source=joints` stores the joint values instead, as one element `{j1, j2, j3, j4}` of an Objects list — what Move to Joints and `poseOf()` read. Joint values cannot go into a saved point."
+        "The saved point is overwritten (or created), and the change is recorded in the points history.",
+        "`source=target` stores the last commanded position instead of the measured one.",
+        "For a variable, use Set Variable with the robot's position: `$pick = here`, or `$pts.append(here)` for a list."
       ],
       "errors": [
-        {
-          "code": "indexOutOfRange",
-          "label": "List index out of range",
-          "catchable": true,
-          "when": "`index=` is outside the list (catchable)."
-        },
-        {
-          "code": "badListOperation",
-          "label": "List step does not fit the list",
-          "catchable": false,
-          "when": "The variable is not a Points list (fatal)."
-        },
         {
           "code": "pointNotFound",
           "label": "Point not found",
@@ -2955,13 +3360,18 @@
         }
       ],
       "example": {
-        "srs": "var taught: list point\nSavePosition $taught, mode=append\nSavePosition point Pick1",
+        "srs": "SavePosition Pick1",
         "screen": "screens/ref-SavePosition.png"
       },
       "seeAlso": [
         {
+          "type": "SetVariable",
+          "name": "Set Variable",
+          "keyword": "$"
+        },
+        {
           "type": "ListOp",
-          "name": "List",
+          "name": "Set Variable (List)",
           "keyword": "$"
         },
         {
@@ -3514,7 +3924,7 @@
         }
       ],
       "example": {
-        "srs": "var count = 0\nif $count >= 12\n  status \"Tray full\"\nelif $count > 8\n  status warning \"Almost full\"\nelse\n  $count = $count + 1\nend",
+        "srs": "var $count = 0\nif $count >= 12\n  status \"Tray full\"\nelif $count > 8\n  status warning \"Almost full\"\nelse\n  $count = $count + 1\nend",
         "screen": "screens/ref-IfCondition.png"
       },
       "seeAlso": [
@@ -3585,7 +3995,7 @@
         }
       ],
       "example": {
-        "srs": "var grade = 1\nswitch $grade\ncase 1\n  MoveL Place1\ncase 2, 3\n  MoveL stack Bins[0]\ndefault\n  raise \"Unknown grade {$grade}\"\nend",
+        "srs": "var $grade = 1\nswitch $grade\ncase 1\n  MoveL Place1\ncase 2, 3\n  MoveL stack Bins[0]\ndefault\n  raise \"Unknown grade {$grade}\"\nend",
         "screen": "screens/ref-Switch.png"
       },
       "seeAlso": [
@@ -3783,7 +4193,7 @@
         }
       ],
       "example": {
-        "srs": "var vals: list number = (1, 2, 3)\nvar sum = 0\nrepeat 3 as $i\n  MoveL grid Tray[$i], offset=(z=10)\nend\nfor $v, $i in $vals\n  $sum = $sum + $v\nend\nwhile $stb.in1 == 0\n  Wait 10ms\nend",
+        "srs": "var $vals: list[number] = [1, 2, 3]\nvar $sum = 0\nrepeat 3 as $i\n  MoveL grid Tray[$i], offset=(z=10)\nend\nfor $v, $i in $vals\n  $sum = $sum + $v\nend\nwhile $stb.in1 == 0\n  Wait 10ms\nend",
         "screen": "screens/ref-Loop.png"
       },
       "seeAlso": [
@@ -3869,7 +4279,7 @@
       "category": "flow",
       "categoryLabel": "Logic & Flow",
       "description": "Run steps; on a runtime error retry them or run the catch steps.",
-      "syntax": "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=(…)] …] end",
+      "syntax": "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=[…]] …] end",
       "background": true,
       "body": "tryCatch",
       "bodies": [
@@ -3919,7 +4329,7 @@
           "inText": "only=",
           "type": "Text list",
           "kind": "textList",
-          "value": "(a, b, …)",
+          "value": "[a, b, …]",
           "unit": "",
           "default": "",
           "min": null,
@@ -4004,6 +4414,14 @@
               "label": "Silo empty"
             },
             {
+              "value": "siloFull",
+              "label": "Silo full"
+            },
+            {
+              "value": "gcodeInvalid",
+              "label": "G-code can't be run"
+            },
+            {
               "value": "userError",
               "label": "Raised error"
             }
@@ -4052,12 +4470,12 @@
       "notes": [
         "When a step inside the body fails with a catchable code — at any depth, including called routines — the body is abandoned; while retries are left it runs again from the top after `delay=`; then the message and code go into the catch variables and the catch steps run.",
         "An empty catch ignores the error. The program continues after the Try either way.",
-        "`only=(…)` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
+        "`only=[…]` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
         "Fatal codes (motion faults, e-stop, user stop, unknown variables, syntax errors) are never caught."
       ],
       "errors": [],
       "example": {
-        "srs": "var msg: string\nvar code: string\ntry retry=2, delay=500ms\n  Wait until $stb.in1, timeout=2s, onTimeout=error\ncatch $msg, code=$code\n  status warning \"Gave up: {$msg}\"\nend",
+        "srs": "var $msg: string\nvar $code: string\ntry retry=2, delay=500ms\n  Wait until $stb.in1, timeout=2s, onTimeout=error\ncatch $msg, code=$code\n  status warning \"Gave up: {$msg}\"\nend",
         "screen": "screens/ref-Try.png"
       },
       "seeAlso": [
@@ -4137,7 +4555,7 @@
         }
       ],
       "example": {
-        "srs": "var count = 0\nif $count == 0\n  raise \"No parts found\", code=noParts\nend",
+        "srs": "var $count = 0\nif $count == 0\n  raise \"No parts found\", code=noParts\nend",
         "screen": "screens/ref-RaiseError.png"
       },
       "seeAlso": [
@@ -4242,7 +4660,7 @@
         }
       ],
       "example": {
-        "srs": "var ok: bool = off\ncall PickPart(slot=3), out picked=$ok",
+        "srs": "var $ok: bool = off\ncall PickPart(slot=3), out picked=$ok",
         "screen": "screens/ref-CallRoutine.png"
       },
       "seeAlso": [
@@ -4326,7 +4744,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "var count = 0\nexit \"Done after {$count} parts\"",
+        "srs": "var $count = 0\nexit \"Done after {$count} parts\"",
         "screen": "screens/ref-EndProgram.png"
       },
       "seeAlso": [
@@ -4553,8 +4971,8 @@
       "name": "Set Variable",
       "category": "variables",
       "categoryLabel": "Variables & Timing",
-      "description": "Assign a value or expression to a variable.",
-      "syntax": "$<name> = <expression | \"template\">",
+      "description": "Set a variable to a value, an expression or a position.",
+      "syntax": "$<name> = <expression | \"template\" | point> | $<point>.x = …",
       "background": true,
       "body": null,
       "bodies": [],
@@ -4592,14 +5010,15 @@
           "expression": true,
           "options": null,
           "showIf": null,
-          "help": "An expression; a template for a text variable.",
+          "help": "An expression; a template for a text variable; for a point: here, lastTarget, another point ($p, $pts[$i]), poseOf(…) or a saved point's name.",
           "group": "Variable"
         }
       ],
       "notes": [
         "Evaluates the expression and stores it. A text variable takes a template in quotes: `$label = \"Bin {$i}\"`.",
         "Comparisons yield 1 / 0, so they can be stored in a boolean directly.",
-        "Properties (`$robot.x`…), IO names and computed variables cannot be assigned."
+        "Properties (`$robot.x`…), IO names and computed variables cannot be assigned.",
+        "A point variable takes `here` (the robot's position when the step runs), `lastTarget`, a saved point or another point."
       ],
       "errors": [
         {
@@ -4622,13 +5041,13 @@
         }
       ],
       "example": {
-        "srs": "var count = 0\nvar label: string\n$count = $count + 1\n$label = \"Bin {$count}\"",
+        "srs": "var $count = 0\nvar $label: string\n$count = $count + 1\n$label = \"Bin {$count}\"",
         "screen": "screens/ref-SetVariable.png"
       },
       "seeAlso": [
         {
           "type": "ListOp",
-          "name": "List",
+          "name": "Set Variable (List)",
           "keyword": "$"
         }
       ],
@@ -4638,7 +5057,7 @@
       "type": "ListOp",
       "keyword": "$",
       "aliases": [],
-      "name": "List",
+      "name": "Set Variable (List)",
       "category": "variables",
       "categoryLabel": "Variables & Timing",
       "description": "Append, insert, remove, set, sort or copy list elements.",
@@ -4768,7 +5187,7 @@
               "set"
             ]
           },
-          "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: $pts[i], poseOf(…), jointsOf(…).",
+          "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: here, lastTarget, hereJoints, $pts[i], poseOf(…), jointsOf(…).",
           "group": "List"
         },
         {
@@ -4868,7 +5287,8 @@
         }
       ],
       "notes": [
-        "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`). `$pts.append()` with no fields appends the current position.",
+        "In Blocks this is the Set Variable block with a list chosen; it starts on Append.",
+        "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`) or a whole value: `here` (the robot's position), `$pts[$i]`, `poseOf(…)`, or `hereJoints` for an Objects list.",
         "Everything is evaluated before the list changes, so a failing step leaves the list as it was. The declared list is never changed — a re-run starts from it."
       ],
       "errors": [
@@ -4898,7 +5318,7 @@
         }
       ],
       "example": {
-        "srs": "var vals: list number\nvar pts: list point\n$vals.append(5)\n$vals.sort(by=value, desc)\n$pts.append(x=$robot.x, y=$robot.y, z=50)\n$pts[0].z = 30",
+        "srs": "var $vals: list[number]\nvar $pts: list[point]\n$vals.append(5)\n$vals.sort(by=value, desc)\n$pts.append(here)\n$pts[0].z = 30",
         "screen": "screens/ref-ListOp.png"
       },
       "seeAlso": [
@@ -4988,7 +5408,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "var lap: stopwatch\nstopwatch start $lap\nMoveL Pick1\nstopwatch stop $lap\nstatus \"Move took {$lap} ms\"",
+        "srs": "var $lap: stopwatch\nstopwatch start $lap\nMoveL Pick1\nstopwatch stop $lap\nstatus \"Move took {$lap} ms\"",
         "screen": "screens/ref-StopwatchControl.png"
       },
       "seeAlso": [
@@ -5191,7 +5611,7 @@
         }
       ],
       "example": {
-        "srs": "var late: bool = off\nWait 250ms\nWait until $stb.in1 == 1, timeout=5s, timedOut=$late",
+        "srs": "var $late: bool = off\nWait 250ms\nWait until $stb.in1 == 1, timeout=5s, timedOut=$late",
         "screen": "screens/ref-Wait.png"
       },
       "seeAlso": [
@@ -5216,7 +5636,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Turn a digital output on or off, toggle it or pulse it.",
-      "syntax": "SetOutput <stb|relay|io> [<device>] <number> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]",
+      "syntax": "SetOutput <$io.<device>.<output>|stb <number>|relay <number>> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -5400,7 +5820,7 @@
         }
       ],
       "example": {
-        "srs": "SetOutput stb 1 on\nSetOutput relay 2 on, pulse=250ms, blocking=on\nSetOutput io Arduino_Nano 7 toggle",
+        "srs": "SetOutput stb 1 on\nSetOutput relay 2 on, pulse=250ms, blocking=on\nSetOutput $io.Arduino_Nano.Output_1 toggle",
         "screen": "screens/ref-SetOutput.png"
       },
       "seeAlso": [
@@ -5420,7 +5840,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Zero a load cell.",
-      "syntax": "Tare device=…, pin=…",
+      "syntax": "Tare $io.<device>.<load cell>",
       "background": true,
       "body": null,
       "bodies": [],
@@ -5467,7 +5887,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "Tare device=Arduino_Nano, pin=2",
+        "srs": "Tare $io.Arduino_Nano.Load_Cell",
         "screen": "screens/ref-Tare.png"
       },
       "seeAlso": [
@@ -5487,7 +5907,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Read a load cell into a variable.",
-      "syntax": "ReadLoadCell $<var>, device=…, pin=…[, unit=g]",
+      "syntax": "ReadLoadCell $<var>, $io.<device>.<load cell>[, unit=g]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -5591,7 +6011,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "var grams = 0\nReadLoadCell $grams, device=Arduino_Nano, pin=2, unit=g",
+        "srs": "var $grams = 0\nReadLoadCell $grams, $io.Arduino_Nano.Load_Cell, unit=g",
         "screen": "screens/ref-ReadLoadCell.png"
       },
       "seeAlso": [
@@ -5615,8 +6035,8 @@
       "name": "Start Recording",
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
-      "description": "Record a load cell into a list variable.",
-      "syntax": "StartRecording $<list>, device=…, pin=…",
+      "description": "Add a value to a list at an interval, while the program goes on.",
+      "syntax": "StartRecording $<list>, value=<expression>[, every=100ms]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -5636,7 +6056,43 @@
           "expression": false,
           "options": null,
           "showIf": null,
-          "help": "",
+          "help": "Samples are added at its end. An Objects list gets {t, v}: t is the milliseconds since the recording started, v the value.",
+          "group": "Recording"
+        },
+        {
+          "key": "recordValueExpr",
+          "label": "Value",
+          "inText": "value=",
+          "type": "Expression",
+          "kind": "expr",
+          "value": "expression",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": true,
+          "options": null,
+          "showIf": null,
+          "help": "A variable, an input or any expression, read again for every sample. Into a Points list: here, or another whole position.",
+          "group": "Recording"
+        },
+        {
+          "key": "recordIntervalMs",
+          "label": "Interval",
+          "inText": "every=",
+          "type": "Integer",
+          "kind": "integer",
+          "value": "duration (500ms, 2s)",
+          "unit": "ms",
+          "default": "100",
+          "min": 0,
+          "max": null,
+          "required": false,
+          "expression": true,
+          "options": null,
+          "showIf": null,
+          "help": "Time between samples.",
           "group": "Recording"
         },
         {
@@ -5677,11 +6133,34 @@
         }
       ],
       "notes": [
-        "Starts capturing a load cell. The samples arrive in the list when Stop Recording runs, as records `{t, v, r}`. The recording also shows in the app's Recordings browser."
+        "The value is read once at the start and then every `every=` milliseconds (100 when left out), while the program goes on with its next steps. It can be a variable, an input, a property or any expression.",
+        "Samples are added at the end of the list, so clear it first to start afresh: `$samples.clear()`. The program can read them while it records.",
+        "What is added depends on the list. `list[record]`: `{t, v}`, `t` the milliseconds since the start and `v` the value. `list[number]` and `list[bool]`: the value. `list[point]`: a position, with `value=here` or another whole position.",
+        "It ends with Stop Recording, when the program ends, or at 100,000 samples. Nothing is added while the program is paused. The time between samples can be about 10 ms off; `t` is the real time.",
+        "A sensor is a value like any other: `value=$io.Arduino_Nano.Load_Cell` records a load cell in grams, `value=$aux.Aux_Stepper.0.position` an axis."
       ],
-      "errors": [],
+      "errors": [
+        {
+          "code": "badListOperation",
+          "label": "List step does not fit the list",
+          "catchable": false,
+          "when": "The value does not fit the list, for example a number for a Points list."
+        },
+        {
+          "code": "unknownVariable",
+          "label": "Unknown variable",
+          "catchable": false,
+          "when": "An expression names a variable that does not exist (fatal)."
+        },
+        {
+          "code": "expressionSyntax",
+          "label": "Expression error",
+          "catchable": false,
+          "when": "An expression does not parse (fatal)."
+        }
+      ],
       "example": {
-        "srs": "var rec: list record\nStartRecording $rec, device=Arduino_Nano, pin=2\nMoveL Pick1, offset=(z=-5)\nStopRecording device=Arduino_Nano, pin=2",
+        "srs": "var $samples: list[record]\nStartRecording $samples, value=$robot.z, every=50ms\nMoveL Pick1, speed=20\nStopRecording $samples",
         "screen": "screens/ref-StartRecording.png"
       },
       "seeAlso": [
@@ -5705,12 +6184,30 @@
       "name": "Stop Recording",
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
-      "description": "Stop a recording and store its samples.",
-      "syntax": "StopRecording device=…, pin=…",
+      "description": "Stop a recording.",
+      "syntax": "StopRecording [$<list>]",
       "background": true,
       "body": null,
       "bodies": [],
       "params": [
+        {
+          "key": "recordVariableName",
+          "label": "List",
+          "inText": "position 1",
+          "type": "List variable",
+          "kind": "listVar",
+          "value": "$list",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "The list being recorded into. Empty stops every recording of this program.",
+          "group": "Recording"
+        },
         {
           "key": "loadCellDeviceId",
           "label": "Device",
@@ -5753,7 +6250,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "StopRecording device=Arduino_Nano, pin=2",
+        "srs": "var $samples: list[number]\nStartRecording $samples, value=$stb.in1\nWait 2s\nStopRecording $samples",
         "screen": "screens/ref-StopRecording.png"
       },
       "seeAlso": [
@@ -5761,6 +6258,11 @@
           "type": "StartRecording",
           "name": "Start Recording",
           "keyword": "StartRecording"
+        },
+        {
+          "type": "ExportData",
+          "name": "Export Data",
+          "keyword": "ExportData"
         }
       ],
       "chapter": "io"
@@ -5848,7 +6350,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "var grams = 0\nvar rec: list record\nExportData csv \"logs/run-{$time_ms}.csv\"\n  \"weight\" = $grams\n  \"series\" = list $rec\nend",
+        "srs": "var $grams = 0\nvar $rec: list[record]\nExportData csv \"logs/run-{$time_ms}.csv\"\n  \"weight\" = $grams\n  \"series\" = list $rec\nend",
         "screen": "screens/ref-ExportData.png"
       },
       "seeAlso": [
@@ -5866,6 +6368,147 @@
       "chapter": "comms"
     },
     {
+      "type": "SerialCommand",
+      "keyword": "SerialCommand",
+      "aliases": [],
+      "name": "Send Serial Command",
+      "category": "io",
+      "categoryLabel": "I/O & Aux Axes",
+      "description": "Send a command to a serial device, optionally waiting for a reply.",
+      "syntax": "SerialCommand device=…[, command=…|text=\"…\"][, reply=on, into=$<var>][, timeout=…]",
+      "background": true,
+      "body": null,
+      "bodies": [],
+      "params": [
+        {
+          "key": "serialDeviceId",
+          "label": "Device",
+          "inText": "position 1",
+          "type": "Device",
+          "kind": "deviceRef",
+          "value": "device name",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": true,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "The serial device to send to.",
+          "group": "Serial"
+        },
+        {
+          "key": "serialCommandId",
+          "label": "Saved command",
+          "inText": "command=",
+          "type": "Text",
+          "kind": "text",
+          "value": "text",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "A saved command's id. Leave empty to send raw text instead.",
+          "group": "Serial"
+        },
+        {
+          "key": "serialText",
+          "label": "Text",
+          "inText": "text=",
+          "type": "Template",
+          "kind": "template",
+          "value": "\"text {$var}\"",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "Raw line to send when no saved command is chosen. Supports {{expression}} interpolation.",
+          "group": "Serial"
+        },
+        {
+          "key": "serialExpectReply",
+          "label": "Wait for reply",
+          "inText": "reply=",
+          "type": "Boolean",
+          "kind": "bool",
+          "value": "on / off",
+          "unit": "",
+          "default": "off",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": null,
+          "help": "",
+          "group": "Reply"
+        },
+        {
+          "key": "serialResultVariable",
+          "label": "Into variable",
+          "inText": "into=",
+          "type": "Variable",
+          "kind": "varWrite",
+          "value": "$variable",
+          "unit": "",
+          "default": "",
+          "min": null,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": {
+            "field": "serialExpectReply",
+            "in": [
+              "true"
+            ]
+          },
+          "help": "The first reply line is stored here.",
+          "group": "Reply"
+        },
+        {
+          "key": "serialTimeoutMs",
+          "label": "Reply timeout",
+          "inText": "timeout=",
+          "type": "Integer",
+          "kind": "integer",
+          "value": "duration (500ms, 2s)",
+          "unit": "ms",
+          "default": "1000",
+          "min": 0,
+          "max": null,
+          "required": false,
+          "expression": false,
+          "options": null,
+          "showIf": {
+            "field": "serialExpectReply",
+            "in": [
+              "true"
+            ]
+          },
+          "help": "",
+          "group": "Reply"
+        }
+      ],
+      "notes": [],
+      "errors": [],
+      "example": {
+        "srs": "",
+        "screen": "screens/ref-SerialCommand.png"
+      },
+      "seeAlso": [],
+      "chapter": null
+    },
+    {
       "type": "AuxMove",
       "keyword": "AuxMove",
       "aliases": [],
@@ -5873,7 +6516,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Move an aux axis by a distance or a number of steps.",
-      "syntax": "AuxMove device=…, axis=…, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]",
+      "syntax": "AuxMove $aux.<device>.<axis>, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6169,7 +6812,7 @@
         }
       ],
       "example": {
-        "srs": "AuxMove device=Aux_Stepper, axis=0, unit=mm, distance=25, velocity=20\nAuxMove device=Aux_Stepper, axis=0, steps=-400, until=$stb.in2",
+        "srs": "AuxMove $aux.Aux_Stepper.0, unit=mm, distance=25, velocity=20\nAuxMove $aux.Aux_Stepper.0, steps=-400, until=$stb.in2",
         "screen": "screens/ref-AuxMove.png"
       },
       "seeAlso": [
@@ -6199,7 +6842,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Run an aux axis continuously until an Aux Stop.",
-      "syntax": "AuxContinuous device=…, axis=…, velocity=…[, accel=…]",
+      "syntax": "AuxContinuous $aux.<device>.<axis>, velocity=…[, accel=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6309,7 +6952,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "AuxContinuous device=Aux_Stepper, axis=2, velocity=-10\nWait until $stb.in3\nAuxStop device=Aux_Stepper, axis=2",
+        "srs": "AuxContinuous $aux.Aux_Stepper.2, velocity=-10\nWait until $stb.in3\nAuxStop $aux.Aux_Stepper.2",
         "screen": "screens/ref-AuxContinuous.png"
       },
       "seeAlso": [
@@ -6329,7 +6972,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Stop aux axis motion — ramped or immediate.",
-      "syntax": "AuxStop device=…, axis=…[, decel=…][, immediate=on]",
+      "syntax": "AuxStop $aux.<device>.<axis>[, decel=…][, immediate=on]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6412,7 +7055,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "AuxStop device=Aux_Stepper, axis=2, immediate=on",
+        "srs": "AuxStop $aux.Aux_Stepper.2, immediate=on",
         "screen": "screens/ref-AuxStop.png"
       },
       "seeAlso": [
@@ -6437,7 +7080,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Enable or disable the motor drivers of an aux card.",
-      "syntax": "AuxEnable device=…, axis=…, on|off",
+      "syntax": "AuxEnable on|off, $aux.<device>.<axis>",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6502,7 +7145,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "AuxEnable on, device=Aux_Stepper, axis=0",
+        "srs": "AuxEnable on, $aux.Aux_Stepper.0",
         "screen": "screens/ref-AuxEnable.png"
       },
       "seeAlso": [
@@ -6522,7 +7165,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Open, close or grip to a jaw gap.",
-      "syntax": "GripperAction open|close|to <mm>[, device=…, axis=…][, velocity=…][, until=…]",
+      "syntax": "GripperAction open|close|to <mm>[, $aux.<device>.<axis>][, velocity=…][, until=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6779,7 +7422,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Run a conveyor forward or reverse, or stop it.",
-      "syntax": "ConveyorAction forward|reverse|stop[, device=…, axis=…]",
+      "syntax": "ConveyorAction forward|reverse|stop[, $aux.<device>.<axis>]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -6857,7 +7500,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "ConveyorAction forward, device=Aux_Stepper, axis=2\nWait until $stb.in1\nConveyorAction stop, device=Aux_Stepper, axis=2",
+        "srs": "ConveyorAction forward, $aux.Aux_Stepper.2\nWait until $stb.in1\nConveyorAction stop, $aux.Aux_Stepper.2",
         "screen": "screens/ref-ConveyorAction.png"
       },
       "seeAlso": [
@@ -7123,7 +7766,7 @@
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
       "description": "Index a rotary axis a number of positions.",
-      "syntax": "RotaryIndex +1|-1[, count=…][, device=…, axis=…]",
+      "syntax": "RotaryIndex +1|-1[, $aux.<device>.<axis>][, count=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -7215,7 +7858,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "RotaryIndex +1, count=3, device=Aux_Stepper, axis=3",
+        "srs": "RotaryIndex +1, count=3, $aux.Aux_Stepper.3",
         "screen": "screens/ref-RotaryIndex.png"
       },
       "seeAlso": [
@@ -7239,8 +7882,8 @@
       "name": "Silo",
       "category": "io",
       "categoryLabel": "I/O & Aux Axes",
-      "description": "Home a silo, present its top part at the rim, refill it or set its count.",
-      "syntax": "SiloAction home|present|refill|setcount[, count=…][, device=…, axis=…]",
+      "description": "Home a silo, present its top part at the rim, accept a part onto it, refill it or set its count.",
+      "syntax": "SiloAction home|present|accept|refill|setcount[, $aux.<device>.<axis>][, count=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -7251,7 +7894,7 @@
           "inText": "position 1",
           "type": "Option",
           "kind": "enum",
-          "value": "home | present | refill | setcount",
+          "value": "home | present | accept | refill | setcount",
           "unit": "",
           "default": "Present",
           "min": null,
@@ -7268,6 +7911,10 @@
               "label": "Present"
             },
             {
+              "value": "Accept",
+              "label": "Accept"
+            },
+            {
               "value": "Refill",
               "label": "Refill"
             },
@@ -7277,7 +7924,7 @@
             }
           ],
           "showIf": null,
-          "help": "Present needs the silo homed (siloNotHomed) and a part in it (siloEmpty) — both catchable.",
+          "help": "Present needs the silo homed (siloNotHomed) and a part in it (siloEmpty); Accept needs it homed and not full (siloFull) — all catchable.",
           "group": "Silo"
         },
         {
@@ -7343,7 +7990,7 @@
       "notes": [
         "Drives a silo-role aux axis: a tube of identical flat parts on a platform the axis lifts. The robot always picks the top part at the rim.",
         "`home` drives the platform down past its full travel into the bottom stop, then zeroes the axis. `present` lifts the top part level with the rim and counts it as taken. `refill` sets the count to the capacity and homes. `setcount, count=…` sets the count without moving.",
-        "Read the state with `$aux.<device>.<axis>.siloCount` and `$aux.<device>.<axis>.siloHomed`. Any other move or zero of the axis clears the homed flag."
+        "Read the state with `$aux.Aux_Stepper.1.siloCount` and `$aux.Aux_Stepper.1.siloHomed`. Any other move or zero of the axis clears the homed flag."
       ],
       "errors": [
         {
@@ -7378,7 +8025,7 @@
         }
       ],
       "example": {
-        "srs": "SiloAction home, device=Aux_Stepper, axis=1\nSiloAction present, device=Aux_Stepper, axis=1\nSiloAction setcount, count=12, device=Aux_Stepper, axis=1",
+        "srs": "SiloAction home, $aux.Aux_Stepper.1\nSiloAction present, $aux.Aux_Stepper.1\nSiloAction setcount, count=12, $aux.Aux_Stepper.1",
         "screen": "screens/ref-SiloAction.png"
       },
       "seeAlso": [
@@ -7514,7 +8161,7 @@
         }
       ],
       "example": {
-        "srs": "var ok: bool = off\nvar edgeAngle = 0\nvar cells: list record\nRunVision Detect_Parts, frame=normalized, pass=$ok\n  Top_edge.angle -> $edgeAngle\n  Slots.cells -> $cells\nend",
+        "srs": "var $ok: bool = off\nvar $edgeAngle = 0\nvar $cells: list[record]\nRunVision Detect_Parts, frame=normalized, pass=$ok\n  Top_edge.angle -> $edgeAngle\n  Slots.cells -> $cells\nend",
         "screen": "screens/ref-RunVision.png"
       },
       "seeAlso": [
@@ -7598,7 +8245,7 @@
         }
       ],
       "example": {
-        "srs": "var photo: image\nCaptureImage $photo, camera=Top_Camera",
+        "srs": "var $photo: image\nCaptureImage $photo, camera=Top_Camera",
         "screen": "screens/ref-CaptureImage.png"
       },
       "seeAlso": [
@@ -7964,7 +8611,7 @@
         }
       ],
       "example": {
-        "srs": "var count = 0\nvar reply = 0\nHttpRequest \"http://192.168.4.10:8080/report\", wait=on, timeout=5s\n  send \"count\" = $count\n  receive \"next\" -> $reply\nend",
+        "srs": "var $count = 0\nvar $reply = 0\nHttpRequest \"http://192.168.4.10:8080/report\", wait=on, timeout=5s\n  send \"count\" = $count\n  receive \"next\" -> $reply\nend",
         "screen": "screens/ref-HttpRequest.png"
       },
       "seeAlso": [
@@ -8061,7 +8708,7 @@
         }
       ],
       "example": {
-        "srs": "var x = 0\nHttpReceive \"orders\", timeout=60s\n  receive \"x\" -> $x\nend",
+        "srs": "var $x = 0\nHttpReceive \"orders\", timeout=60s\n  receive \"x\" -> $x\nend",
         "screen": "screens/ref-HttpReceive.png"
       },
       "seeAlso": [
@@ -8177,7 +8824,7 @@
       ],
       "errors": [],
       "example": {
-        "srs": "var count = 0\nstatus \"Placed {$count} parts\"\nstatus warning \"Tray almost full\"",
+        "srs": "var $count = 0\nstatus \"Placed {$count} parts\"\nstatus warning \"Tray almost full\"",
         "screen": "screens/ref-StatusUpdate.png"
       },
       "seeAlso": [
@@ -8202,7 +8849,7 @@
       "category": "comms",
       "categoryLabel": "Communication",
       "description": "Ask the operator: show a message with buttons and an optional input.",
-      "syntax": "prompt \"<message>\"[, title=…][, buttons=(…)][, input=number|text][, result=$v][, value=$v][, timeout=…]",
+      "syntax": "prompt \"<message>\"[, title=…][, buttons=[…]][, input=number|text][, result=$v][, value=$v][, timeout=…]",
       "background": true,
       "body": null,
       "bodies": [],
@@ -8249,7 +8896,7 @@
           "inText": "buttons=",
           "type": "Text list",
           "kind": "textList",
-          "value": "(a, b, …)",
+          "value": "[a, b, …]",
           "unit": "",
           "default": "OK",
           "min": 1,
@@ -8455,7 +9102,7 @@
         }
       ],
       "example": {
-        "srs": "var choice = 0\nvar qty = 0\nprompt \"Load the tray, then continue\", title=\"Setup\", buttons=(\"Continue\", \"Skip\"), result=$choice\nprompt \"How many parts?\", input=number, default=10, min=1, max=50, value=$qty",
+        "srs": "var $choice = 0\nvar $qty = 0\nprompt \"Load the tray, then continue\", title=\"Setup\", buttons=[\"Continue\", \"Skip\"], result=$choice\nprompt \"How many parts?\", input=number, default=10, min=1, max=50, value=$qty",
         "screen": "screens/ref-Prompt.png"
       },
       "seeAlso": [
@@ -8583,7 +9230,7 @@
         }
       ],
       "example": {
-        "srs": "var w = 0\nplugin scale.weigh, timeout=5s\n  samples = 5\n  unit = \"g\"\n  grams -> $w\nend",
+        "srs": "var $w = 0\nplugin scale.weigh, timeout=5s\n  samples = 5\n  unit = \"g\"\n  grams -> $w\nend",
         "screen": "screens/ref-Plugin.png"
       },
       "seeAlso": [
@@ -8718,7 +9365,6 @@
       "catchable": true,
       "description": "List / Save Position: the index is outside the list.",
       "raisedBy": [
-        "SavePosition",
         "ListOp"
       ]
     },
@@ -8733,7 +9379,8 @@
         "MoveJoints",
         "JumpL",
         "JumpJ",
-        "MoveC"
+        "MoveC",
+        "GcodeProgram"
       ]
     },
     {
@@ -8776,6 +9423,22 @@
       ]
     },
     {
+      "code": "siloFull",
+      "label": "Silo full",
+      "catchable": true,
+      "description": "",
+      "raisedBy": []
+    },
+    {
+      "code": "gcodeInvalid",
+      "label": "G-code can't be run",
+      "catchable": true,
+      "description": "",
+      "raisedBy": [
+        "GcodeProgram"
+      ]
+    },
+    {
       "code": "userError",
       "label": "Raised error",
       "catchable": true,
@@ -8798,7 +9461,8 @@
         "MoveC",
         "ThreadMove",
         "RunHoming",
-        "CncProgram"
+        "CncProgram",
+        "GcodeProgram"
       ]
     },
     {
@@ -8815,7 +9479,8 @@
         "MoveC",
         "ThreadMove",
         "RunHoming",
-        "CncProgram"
+        "CncProgram",
+        "GcodeProgram"
       ]
     },
     {
@@ -8832,7 +9497,8 @@
         "MoveC",
         "ThreadMove",
         "RunHoming",
-        "CncProgram"
+        "CncProgram",
+        "GcodeProgram"
       ]
     },
     {
@@ -8872,6 +9538,7 @@
         "ListOp",
         "Wait",
         "SetOutput",
+        "StartRecording",
         "AuxMove",
         "GripperAction",
         "SiloAction"
@@ -8900,6 +9567,7 @@
         "ListOp",
         "Wait",
         "SetOutput",
+        "StartRecording",
         "AuxMove",
         "GripperAction",
         "SiloAction"
@@ -8920,8 +9588,8 @@
       "catchable": false,
       "description": "A List or Save Position step does not fit its list (an authoring error).",
       "raisedBy": [
-        "SavePosition",
-        "ListOp"
+        "ListOp",
+        "StartRecording"
       ]
     },
     {
@@ -9586,16 +10254,40 @@
       "group": "time"
     },
     {
-      "name": "$aux.<deviceId>.moving",
+      "name": "$aux.<device>.moving",
       "type": "boolean",
       "description": "1 while the aux device is moving",
       "group": "aux"
     },
     {
-      "name": "$aux.<deviceId>.<axis>.position",
+      "name": "$aux.Aux_Stepper.Axis_0_X.position",
       "type": "number",
-      "description": "Aux axis position (steps)",
+      "description": "Aux 'Aux Stepper' axis 0 (Axis 0 (X)) position (steps)",
       "group": "aux"
+    },
+    {
+      "name": "$aux.Aux_Stepper.Axis_1_Y.position",
+      "type": "number",
+      "description": "Aux 'Aux Stepper' axis 1 (Axis 1 (Y)) position (steps)",
+      "group": "aux"
+    },
+    {
+      "name": "$aux.Aux_Stepper.Axis_2_Z.position",
+      "type": "number",
+      "description": "Aux 'Aux Stepper' axis 2 (Axis 2 (Z)) position (steps)",
+      "group": "aux"
+    },
+    {
+      "name": "$aux.Aux_Stepper.Axis_3_A.position",
+      "type": "number",
+      "description": "Aux 'Aux Stepper' axis 3 (Axis 3 (A)) position (steps)",
+      "group": "aux"
+    },
+    {
+      "name": "$camera.Top_Camera.calibrated",
+      "type": "boolean",
+      "description": "1 when camera 'Top Camera' has a camera-to-robot calibration",
+      "group": "camera"
     },
     {
       "name": "$time_ms",
@@ -9604,7 +10296,7 @@
       "group": "time_ms"
     },
     {
-      "name": "$camera.<cameraId>.calibrated",
+      "name": "$camera.<camera>.calibrated",
       "type": "boolean",
       "description": "1 when the camera has a camera-to-robot calibration",
       "group": "camera"
@@ -9687,6 +10379,11 @@
         "name": "CNC Program"
       },
       {
+        "word": "GcodeProgram",
+        "type": "GcodeProgram",
+        "name": "G-code Program"
+      },
+      {
         "word": "SavePosition",
         "type": "SavePosition",
         "name": "Save Position"
@@ -9760,6 +10457,11 @@
         "word": "ExportData",
         "type": "ExportData",
         "name": "Export Data"
+      },
+      {
+        "word": "SerialCommand",
+        "type": "SerialCommand",
+        "name": "Send Serial Command"
       },
       {
         "word": "AuxMove",
@@ -9945,6 +10647,7 @@
       "RunHoming",
       "SetJointPosition",
       "CncProgram",
+      "GcodeProgram",
       "SavePosition",
       "SetSpeedL",
       "SetSpeedJ",
@@ -9976,6 +10679,7 @@
       "StartRecording",
       "StopRecording",
       "ExportData",
+      "SerialCommand",
       "AuxMove",
       "AuxContinuous",
       "AuxStop",

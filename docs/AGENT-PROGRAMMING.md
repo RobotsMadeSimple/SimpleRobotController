@@ -128,6 +128,8 @@ The short list. Each is expanded below.
 - `ParseProgramText`'s `ok` **is the ack's `ok`**: `ok: false` means "the text did not parse", not
   "the command failed"; read `problems` either way.
 - Saving never runs anything. `SaveBuiltProgram` archives the previous version (30 revisions).
+- The controller stamps `controllerVersion` and `formatVersion` on every save and converts programs in an
+  older format on load and save (`Programs/ProgramUpgrader.cs`). Leave both fields out of what you send.
 
 ## SRS: lexical rules
 
@@ -150,27 +152,28 @@ The short list. Each is expanded below.
 ```
 #!srs 1
 @program {"name": "Pick and place", "isRoutine": false}   # only in exported/imported files
-var count = 0                     # Parts placed          ← trailing comment = the variable's description
-var ok: bool = off
-var label: string = "Bin {$i}"
-var startZ = $robot.z             # non-literal → valueExpression, evaluated once at start
-var pts: list point = ((x=1, y=2, z=3), (x=4, rz=90))   # zero axes omitted
-var vals: list number = (1, 2.5, 3)
-var flags: list bool = (on, off)
-var cells: list record = ((row=0, col=1), (row=1, col=0))
-var photo: image
-var lap: stopwatch
-computed area = $w * $h           # formula, re-evaluated on every read; cannot be assigned
-computed ready: bool = $area > 100 and $stb.in1
-global persistent input monitor var runs = 0   # modifiers, in this order
-param in height = 20              # routine parameters: in | out | inout
-param out found: bool = off
+var $count = 0                     # Parts placed          ← trailing comment = the variable's description
+var $ok: bool = off
+var $label: string = "Bin {$i}"
+var $startZ = $robot.z             # non-literal → valueExpression, evaluated once at start
+var $pick: point = (x=250, y=40, rz=90)   # one position: MoveL $pick, $pick.z = 5, $pick = here / $pts[0] / "Pick 1"
+var $pts: list[point] = [(x=1, y=2, z=3), (x=4, rz=90)]   # zero axes omitted
+var $vals: list[number] = [1, 2.5, 3]
+var $flags: list[bool] = [on, off]
+var $cells: list[record] = [(row=0, col=1), (row=1, col=0)]
+var $photo: image
+var $lap: stopwatch
+computed $area = $w * $h           # formula, re-evaluated on every read; cannot be assigned
+computed $ready: bool = $area > 100 and $stb.in1
+global persistent input monitor var $runs = 0   # modifiers, in this order
+param in $height = 20              # routine parameters: in | out | inout
+param out $found: bool = off
 ## Section header
 SetTool Gripper
 ```
 
 - Declaration grammar: `{global|persistent|input|monitor} (var|computed|param in|param out|param inout) NAME [: TYPE] [= INIT]`.
-- Types: `number` (default), `bool`, `string`, `image`, `stopwatch`, `list number|bool|point|record`.
+- Types: `number` (default), `bool`, `string`, `image`, `stopwatch`, `list[number]`, `list[bool]`, `list[point]`, `list[record]`.
 - `@program {…}` is read only when parsing **without** a base program (import). With a base, program
   metadata (name, kind) is kept from the base and the header is ignored.
 - Declarations may appear anywhere; the formatter moves them to the top.
@@ -212,8 +215,9 @@ ThreadMove distance=10, pitch=0.5, peck=on, peckDepth=2
 RunHoming
 SetJointPosition J3, 90                        # J1..J4; declares a value, no motion
 CncProgram "part.dxf", safeZ=5                 # the toolpath itself travels in @with {"cncSpec": …}
-SavePosition $pts, mode=append                 # replace | append | insert | set (index=…)
-SavePosition point Pick1                       # overwrite or create a saved point
+SavePosition Pick1                             # overwrite or create a saved point (quote a name with spaces)
+$pts.append(here)                              # the position into a variable; also $p = here, $pts.insert(2, here), $pts[2] = here
+$home.append(hereJoints)                       # joint values {j1…j4} into an Objects list; lastTarget = last commanded position
 
 # Motion settings (persist for later moves of this program)
 SetSpeedL 200, accel=500, decel=500
@@ -227,25 +231,25 @@ ClearLocal
 # I/O, load cells, aux axes
 SetOutput stb 1 on                             # card [device] number value; stb outputs 1-4
 SetOutput relay 3 off, pulse=250ms, blocking=on
-SetOutput io "Arduino Nano" 4 on
+SetOutput $io.Arduino_Nano.Output_1 on
 SetOutput stb 2 toggle
 SetOutput stb 2 ($count > 3)                   # non-zero = on
 Wait 500ms
 Wait $delay                                    # ms
 Wait until $stb.in1 and $ok, timeout=5s, timedOut=$late, onTimeout=error
-Tare device="Arduino Nano", pin=2
-ReadLoadCell $grams, device="Arduino Nano", pin=2, unit=g
-StartRecording $rec, device="Arduino Nano", pin=2
-StopRecording device="Arduino Nano", pin=2
+Tare $io.Arduino_Nano.Load_Cell
+ReadLoadCell $grams, $io.Arduino_Nano.Load_Cell, unit=g
+StartRecording $rec, value=$robot.z, every=50ms  # list[record] gets {t, v}; list[number] the value; list[point] value=here
+StopRecording $rec                               # no list = every recording of the program
 ExportData csv "logs/run-{$time_ms}.csv"
   "weight" = $grams
   "series" = list $rec
   "photo" = image $photo
 end
-AuxMove device=Aux, axis=0, unit=mm, distance=10, velocity=20, absolute=on
-AuxContinuous device=Aux, axis=0, velocity=-10
-AuxStop device=Aux, axis=0, immediate=on
-AuxEnable on, device=Aux, axis=0
+AuxMove $aux.Aux.0, unit=mm, distance=10, velocity=20, absolute=on
+AuxContinuous $aux.Aux.0, velocity=-10
+AuxStop $aux.Aux.0, immediate=on
+AuxEnable on, $aux.Aux.0
 GripperAction close, until=$io.Nano.Grip >= 300  # open | close | to 25
 ConveyorAction forward                         # forward | reverse | stop
 RotaryIndex +1, count=3
@@ -278,7 +282,7 @@ default
 end
 try retry=2, delay=500ms
   …
-catch $msg, code=$code, only=(waitTimeout, httpFailed)
+catch $msg, code=$code, only=[waitTimeout, httpFailed]
   …
 end
 break
@@ -328,7 +332,7 @@ end
 HttpReceive "checkers", timeout=60s            # other machines POST /webhook/checkers
   receive "x" -> $x
 end
-prompt "Load the tray", title="Setup", buttons=("Continue", "Skip"), result=$choice
+prompt "Load the tray", title="Setup", buttons=["Continue", "Skip"], result=$choice
 prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty, timeout=60s, onTimeout=0
 plugin scale.weigh, timeout=5s
   samples = $n * 2                             # unquoted = expression (number/boolean params)
@@ -348,16 +352,17 @@ unknown "MoveWithForce"                        # a step type this controller doe
 
 | Text | JSON `ProgramVariable` |
 |---|---|
-| `var n = 3` | `{"name":"n","value":3}` |
-| `var n = $robot.z` | `{"name":"n","value":0,"valueExpression":"$robot.z"}` |
-| `var ok: bool = on` | `{"name":"ok","value":1,"isBoolean":true}` |
-| `var s: string = "Bin {$i}"` | `{"name":"s","isString":true,"stringValue":"Bin {$i}"}` |
-| `var pts: list point = ((x=1, z=3))` | `{"name":"pts","elementType":"Point","items":[{"x":1,"y":0,"z":3,"rx":0,"ry":0,"rz":0}]}` |
-| `var v: list number = (1, 2)` | `{"name":"v","elementType":"Number","items":[{"value":1},{"value":2}]}` |
-| `var b: list bool = (on, off)` | `{"elementType":"Boolean","items":[{"value":1},{"value":0}]}` |
-| `var r: list record` | `{"elementType":"Record","items":[]}` |
-| `var img: image` / `var t: stopwatch` | `"isImage": true` / `"isStopwatch": true` (value = elapsed ms) |
-| `computed a = $w * $h` | `{"isComputed":true,"valueExpression":"$w * $h"}` (+ `isBoolean` for `: bool`) |
+| `var $n = 3` | `{"name":"n","value":3}` |
+| `var $n = $robot.z` | `{"name":"n","value":0,"valueExpression":"$robot.z"}` |
+| `var $ok: bool = on` | `{"name":"ok","value":1,"isBoolean":true}` |
+| `var $s: string = "Bin {$i}"` | `{"name":"s","isString":true,"stringValue":"Bin {$i}"}` |
+| `var $p: point = (x=1, z=3)` | `{"name":"p","isPoint":true,"elementType":"Point","items":[{"x":1,"y":0,"z":3,"rx":0,"ry":0,"rz":0}]}` |
+| `var $pts: list[point] = [(x=1, z=3)]` | `{"name":"pts","elementType":"Point","items":[{"x":1,"y":0,"z":3,"rx":0,"ry":0,"rz":0}]}` |
+| `var $v: list[number] = [1, 2]` | `{"name":"v","elementType":"Number","items":[{"value":1},{"value":2}]}` |
+| `var $b: list[bool] = [on, off]` | `{"elementType":"Boolean","items":[{"value":1},{"value":0}]}` |
+| `var $r: list[record]` | `{"elementType":"Record","items":[]}` |
+| `var $img: image` / `var $t: stopwatch` | `"isImage": true` / `"isStopwatch": true` (value = elapsed ms) |
+| `computed $a = $w * $h` | `{"isComputed":true,"valueExpression":"$w * $h"}` (+ `isBoolean` for `: bool`) |
 | `global` / `persistent` / `input` / `monitor` | `isGlobal` / `isPersistent` / `isInput` / `displayOnMonitor` |
 | `param in` / `param out` / `param inout` | `paramMode: "in" \| "out" \| "inOut"` |
 | trailing `# text` | `description` |
@@ -437,8 +442,8 @@ Unknown function → `unknownFunction`; wrong argument count → `badArity`.
 | `$robot.joint1 joint2x joint2z joint4` | joint readouts |
 | `$program.runCount stepIndex stepCount elapsedMs loopDepth speedFactor` | current run |
 | `$time.now` (unix ms) `hour minute second dayOfWeek` (0 = Sunday) `dayOfYear` · `$time_ms` | wall clock |
-| `$aux.<deviceId>.<axis>.position` · `$aux.<deviceId>.moving` | aux axes |
-| `$camera.<cameraId>.calibrated` | 1 when the camera has a robot calibration |
+| `$aux.<device>.<axis>.position` · `$aux.<device>.moving` | aux axes: device by name (`_` for spaces) or id, axis by name or number |
+| `$camera.<camera>.calibrated` | 1 when the camera has a robot calibration |
 | `$<pluginId>.<name>` | a running plugin's live property (unknown until set) |
 
 A variable or IO name wins over a property of the same name. Writing to a property or IO name →
@@ -490,7 +495,7 @@ Program moves are scaled by the operator speed override × `SetSpeedFactor`.
 - **Try**: on a catchable failure anywhere inside (loops, branches, called routines): abandon the body;
   while retries remain wait `delay` and rerun the body from the top; then write `$msg`/`$code`
   (string variables) and run `catch`; an empty catch swallows the error. Execution continues after
-  `end`. A code not in `only=(…)` or a failure inside `catch` propagates to the next enclosing Try,
+  `end`. A code not in `only=[…]` or a failure inside `catch` propagates to the next enclosing Try,
   else ends the program `Error`.
 - **raise "msg", code=x**: fails with code `x` (default `userError`) — catchable. `status error "…"`
   only reports, it does **not** stop the program.
@@ -514,7 +519,7 @@ Program moves are scaled by the operator speed override × `SetSpeedFactor`.
   `killBackgroundOnStop` (default true) stops them when the main program stops.
 - **SetOutput**: `on/off`, `toggle` (flips the current state), `(expr)` (non-zero = on);
   `pulse=…` flips back after the time (`blocking=on` waits for it).
-- **SavePosition**: stores the pose in the **active local frame**; `point X` overwrites/creates a
+- **SavePosition X** and `here`: the pose in the **active local frame**; SavePosition overwrites/creates a
   saved point (points history records it).
 - **SetSpeedFactor**: 1–100 % of the operator override for this program's later moves; resets to 100 at the end.
 - **Disabled steps** (`@off`) are skipped with their whole body; Notes never execute.
@@ -524,7 +529,7 @@ Program moves are scaled by the operator speed override × `SetSpeedFactor`.
 - **Background programs skip** (silently, logged): `MoveL MoveJ JumpL JumpJ MoveC ThreadMove RunHoming
   SetTool SetSpeedL SetSpeedJ SetSpeedFactor SetLocal ClearLocal` (the catalog `background` flag; see
   [STEP INDEX](#step-index-generated)). They can do IO, waits, variables, vision, HTTP, prompts,
-  plugins, aux axes. `SavePosition point …` in a background program is a warning
+  plugins, aux axes. `SavePosition` in a background program is a warning
   (`pointWriteInBackground`). Background programs ignore breakpoints.
 - **Routine boundaries**: `goto` cannot reach a label outside the routine (`unknownLabel`);
   `break`/`continue` cannot reach a loop outside it (`loopControlOutsideLoop`, also a run-time error);
@@ -543,7 +548,7 @@ Program moves are scaled by the operator speed override × `SetSpeedFactor`.
 
 ## ERRORS: runtime codes and Try
 
-`catch` gets the message in `$msg` and the code in `$code`; `only=(a, b)` filters codes (empty = every
+`catch` gets the message in `$msg` and the code in `$code`; `only=[a, b]` filters codes (empty = every
 catchable code). Generated from `ErrorCodes.cs`:
 
 <!-- BEGIN GENERATED errors (AgentDocTests) -->
@@ -569,6 +574,7 @@ catchable code). Generated from `ErrorCodes.cs`:
 | `siloNotHomed` | Silo not homed | yes |
 | `siloEmpty` | Silo empty | yes |
 | `siloFull` | Silo full | yes |
+| `gcodeInvalid` | G-code can't be run | yes |
 | `userError` | Raised error | yes |
 | `motionFault` | Motion fault | **no — fatal** |
 | `jointLimit` | Joint limit | **no — fatal** |
@@ -701,7 +707,7 @@ routineArgs / pluginParams / listFields   { name: "expression or template" }
 - A grid by index (`grid Tray[$n]`) needs the grid's `colCount`; rows/cols are 0-based.
 - `for $v in $pts` on a Point list gives `$v` = index, not a point; use `for _, $i in $pts` and `$pts[$i]`.
 - `status error "…"` does not stop anything; use `raise` (catchable) or `exit`.
-- `catch $msg` needs `$msg` to be a **string** variable (`paramOutputType` otherwise). Declare `var msg: string`.
+- `catch $msg` needs `$msg` to be a **string** variable (`paramOutputType` otherwise). Declare `var $msg: string`.
 - Routine variables re-initialise on every call and share the caller's scope: a routine variable named
   like a caller variable overwrites it.
 - `Wait until $x` with no `timeout` waits forever; add `timeout=…, onTimeout=error` inside a `try` if it may never come true.
@@ -763,9 +769,9 @@ Nested count loops over rows and columns; `grid Tray[$r, $c]` is 0-based.
 
 ```srs
 #!srs 1
-var rows = 3  # Tray rows
-var cols = 4  # Tray columns
-var placed = 0  # Parts placed this run
+var $rows = 3  # Tray rows
+var $cols = 4  # Tray columns
+var $placed = 0  # Parts placed this run
 
 ## Setup
 SetTool Gripper
@@ -797,9 +803,9 @@ of the taught `PickZ` point (which supplies Z and orientation) with each blob's 
 
 ```srs
 #!srs 1
-var ok: bool = off  # Vision passed
-var parts: list record  # Blob centres, robot mm
-var picked = 0
+var $ok: bool = off  # Vision passed
+var $parts: list[record]  # Blob centres, robot mm
+var $picked = 0
 
 SetTool Gripper
 MoveJ CameraClear
@@ -829,16 +835,16 @@ Three attempts (1 + `retry=2`) to see a part, nudging the conveyor each time; th
 
 ```srs
 #!srs 1
-var msg: string  # Error message from the catch
-var code: string  # Error code from the catch
-var late: bool = off
+var $msg: string  # Error message from the catch
+var $code: string  # Error code from the catch
+var $late: bool = off
 
 ## Wait for a part, nudging the conveyor between tries
 try retry=2, delay=500ms
   # nudge the conveyor
   SetOutput stb 2 on, pulse=400ms
   Wait until $stb.in1, timeout=3s, timedOut=$late, onTimeout=error
-catch $msg, code=$code, only=(waitTimeout)
+catch $msg, code=$code, only=[waitTimeout]
   status error "No part arrived ({$code}): {$msg}"
   raise "Infeed empty after 3 tries", code=infeedEmpty
 end
@@ -891,10 +897,10 @@ Button index from 0 drives a `switch`; a number input with a timeout that presse
 
 ```srs
 #!srs 1
-var choice = 0  # Button index, from 0
-var qty = 12  # Parts to place
+var $choice = 0  # Button index, from 0
+var $qty = 12  # Parts to place
 
-prompt "Load the tray, then choose", title="Setup", buttons=("Start", "Home first", "Cancel"), result=$choice
+prompt "Load the tray, then choose", title="Setup", buttons=["Start", "Home first", "Cancel"], result=$choice
 switch $choice
 case 0
   status "Starting"
@@ -922,9 +928,9 @@ Save it as a routine (the `@program` header does that on import; with MCP:
 ```srs
 #!srs 1
 @program {"name":"PlaceInSlot","description":"","isRoutine":true,"isBackground":false,"killBackgroundOnStop":true}
-param in slot = 0  # Tray cell index (row-major, from 0)
-param in liftZ = 60  # Jump height
-param out placed: bool = off  # The part left the gripper
+param in $slot = 0  # Tray cell index (row-major, from 0)
+param in $liftZ = 60  # Jump height
+param out $placed: bool = off  # The part left the gripper
 
 JumpL grid Tray[$slot], z=$liftZ
 SetOutput stb 1 off
@@ -940,8 +946,8 @@ into the caller's `$ok` when it returns. Parameter names differ from the caller'
 
 ```srs
 #!srs 1
-var ok: bool = off  # Set by the routine's out parameter
-var count = 0
+var $ok: bool = off  # Set by the routine's out parameter
+var $count = 0
 
 repeat 12 as $i
   JumpL Infeed, z=60
@@ -964,7 +970,7 @@ light. Save with `is_background=true` (or the header).
 ```srs
 #!srs 1
 @program {"name":"DoorMonitor","description":"","isRoutine":false,"isBackground":true,"killBackgroundOnStop":true}
-global var doorOpen: bool = off  # Shared with the main program
+global var $doorOpen: bool = off  # Shared with the main program
 
 repeat forever
   $doorOpen = $stb.in2 == 0
@@ -978,7 +984,7 @@ end
 
 ```srs
 #!srs 1
-global var doorOpen: bool = off  # Written by DoorMonitor
+global var $doorOpen: bool = off  # Written by DoorMonitor
 
 StartBackground DoorMonitor
 repeat 12 as $i
@@ -1014,7 +1020,7 @@ Every step type, its text keyword, catalog category, body kind and whether a bac
 | `RunHoming` | `RunHoming` | motion |  | **no — skipped** |
 | `SetJointPosition` | `SetJointPosition` | motion |  | yes |
 | `CncProgram` | `CncProgram` | motion |  | yes |
-| `GcodeProgram` | `GcodeProgram` | motion |  | yes |
+| `GcodeProgram` | `GcodeProgram` | motion |  | **no — skipped** |
 | `SavePosition` | `SavePosition` | motion |  | yes |
 | `SetSpeedL` | `SetSpeedL` | motionSettings |  | **no — skipped** |
 | `SetSpeedJ` | `SetSpeedJ` | motionSettings |  | **no — skipped** |
@@ -1090,11 +1096,11 @@ text word when it differs), range. **Expr key**: the `expressions` key that may 
 #### STEP MoveL — Move Linear
 
 Move to a target in a straight line. Background: skipped. Body: none.  
-Text: `MoveL <target>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]`
+Text: `MoveL <target | x=…, y=…, z=…>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets). |
+| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets). |
 | `speed=` | `speed` | number | mm/s |  | min 0 | `speed` | Overrides the program's speed for this move only. |
 | `accel=` | `accel` | number | mm/s² |  | min 0 | `accel` |  |
 | `decel=` | `decel` | number | mm/s² |  | min 0 | `decel` |  |
@@ -1113,11 +1119,11 @@ Text: `MoveL <target>[, speed=…][, blend=…][, offset=(…)][, profile=scurve
 #### STEP MoveJ — Move Joint
 
 Move to a target by joint interpolation. Background: skipped. Body: none.  
-Text: `MoveJ <target>[, speed=…][, offset=(…)][, profile=scurve][, until=…]`
+Text: `MoveJ <target | x=…, y=…, z=…>[, speed=…][, offset=(…)][, profile=scurve][, until=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets). |
+| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets). |
 | `speed=` | `speed` | number | mm/s |  | min 0 | `speed` | Overrides the program's speed for this move only. |
 | `accel=` | `accel` | number | mm/s² |  | min 0 | `accel` |  |
 | `decel=` | `decel` | number | mm/s² |  | min 0 | `decel` |  |
@@ -1159,7 +1165,7 @@ Text: `JumpL <target>, z=…[, zStart=…][, zEnd=…][, speed=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets). |
+| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets). |
 | `z=` | `jumpZ` | number | mm |  |  | `jumpZ` | Z used for the lift and lower legs. |
 | `zStart=` | `jumpZStart` | number | mm |  |  | `jumpZStart` | Overrides the lift leg only. |
 | `zEnd=` | `jumpZEnd` | number | mm |  |  | `jumpZEnd` | Overrides the lower leg only. |
@@ -1185,7 +1191,7 @@ Text: `JumpJ <target>, z=…[, zStart=…][, zEnd=…][, speed=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets). |
+| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets). |
 | `z=` | `jumpZ` | number | mm |  |  | `jumpZ` |  |
 | `zStart=` | `jumpZStart` | number | mm |  |  | `jumpZStart` |  |
 | `zEnd=` | `jumpZEnd` | number | mm |  |  | `jumpZEnd` |  |
@@ -1209,7 +1215,7 @@ Text: `MoveC <end>, via=<point>[, speed=…][, tolerance=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets). |
+| pos 1 | `pointId` `pointName` `pointNameExpr` `gridPoint` `stackPoint` | target |  |  |  | `gridRowIndex` `gridColIndex` `gridGridIndex` `stackIndex` | A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets). |
 | `via=` | `viaPointId` `viaPointName` `viaPointNameExpr` | target |  |  |  |  | **required**; A point the arc passes through (saved point, $points[i] element or template). |
 | `speed=` | `speed` | number | mm/s |  | min 0 | `speed` | Overrides the program's speed for this move only. |
 | `accel=` | `accel` | number | mm/s² |  | min 0 | `accel` |  |
@@ -1267,27 +1273,32 @@ Text: `CncProgram "<file>"[, safeZ=…]`
 
 #### STEP GcodeProgram — G-code Program
 
-Run G-code from an uploaded file, or typed into the step. Background: runs. Body: none.  
-Text: `GcodeProgram "<file>" | GcodeProgram text="…"`
+Run G-code from an uploaded file, or typed into the step. Background: skipped. Body: none.  
+Text: `GcodeProgram "<file>"[, zero=robot|current][, local=…][, a=tool|joint4|aux][, $aux.<device>.<axis>] | GcodeProgram text="…"`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
 | pos 1 | `gcodeFile` | text |  |  |  |  | A file uploaded on the G-code Files page. |
 | `text=` | `gcodeText` | text |  |  |  |  | Used when no file is set. |
+| `zero=` | `gcodeZero` | enum |  | "active" | `active` `robot` `local` `current` |  | Where the file's X0 Y0 Z0 is. Naming a local frame is enough to use it. |
+| `local=` | `localId` `localName` | localRef |  |  |  |  | The frame the G-code's zero sits on. |
+| `a=` | `gcodeAxis` | enum |  | "default" | `default` `tool` `joint4` `aux` |  | What the file's A (or C) drives. |
+| `device=` | `auxDeviceId` | deviceRef |  |  |  |  | when gcodeAxis ∈ {aux}; The aux IO card. |
+| `axis=` | `auxAxisIndex` | integer |  | 0 | min 0 |  | when gcodeAxis ∈ {aux}; An axis set up as Rotary (A in degrees) or Linear (A in mm). |
 
 #### STEP SavePosition — Save Position
 
-Store the current position (or joint values) in a list or a saved point. Background: runs. Body: none.  
-Text: `SavePosition $<list>[, mode=replace|append|insert|set][, index=…][, source=actual|target|joints] | SavePosition point <name>`
+Save the robot's current position to a saved point. Background: runs. Body: none.  
+Text: `SavePosition <point>[, source=target]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| `to=` | `savePositionTo` | enum |  | "variable" | `variable` `point` |  |  |
-| pos 1 | `variableName` | listVar (list:Point, list:Record) |  |  |  |  | when savePositionTo ∈ {variable}; A Points list for a position; an Objects list (fields j1…j4) for joint values. |
-| `point=` | `pointId` `pointName` | pointRef |  |  |  |  | when savePositionTo ∈ {point}; Overwritten (or created) with the current position; recorded in the points history. |
-| `mode=` | `savePositionMode` | enum |  | "replace" | `replace` `append` `insert` `set` |  | when savePositionTo ∈ {variable} |
+| pos 1 | `pointId` `pointName` | pointRef |  |  |  |  | when savePositionTo ∈ {point}; Overwritten (or created) with the position; recorded in the points history. |
+| `source=` | `savePositionSource` | enum |  | "actual" | `actual` `target` `joints` |  | joints is only for the older form that saves to a variable. |
+| `to=` | `savePositionTo` | enum |  | "variable" | `point` `variable` |  | variable is the older form; use Set Variable or List with here instead. |
+| `var=` | `variableName` | listVar (point, list:Point, list:Record) |  |  |  |  | when savePositionTo ∈ {variable}; One point or a Points list for a position; an Objects list (fields j1…j4) for joint values. |
+| `mode=` | `savePositionMode` | enum |  | "replace" | `append` `insert` `set` `replace` |  | when savePositionTo ∈ {variable}; Only for a list; one point is always replaced. |
 | `index=` | `savePositionIndex` | integer |  |  | min 0 | `savePositionIndex` | when savePositionMode ∈ {insert, set} |
-| `source=` | `savePositionSource` | enum |  | "actual" | `actual` `target` `joints` |  | Joint values go into an Objects list as {j1, j2, j3, j4} — what Move to Joints and poseOf() read. |
 
 ### Fields: Motion Settings
 
@@ -1408,7 +1419,7 @@ Text: `break | continue`
 #### STEP Try — Try
 
 Run steps; on a runtime error retry them or run the catch steps. Background: runs. Body: tryCatch.  
-Text: `try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=(…)] …] end`
+Text: `try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=[…]] …] end`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1497,15 +1508,15 @@ Text: `# text | ## Section`
 
 #### STEP SetVariable — Set Variable
 
-Assign a value or expression to a variable. Background: runs. Body: none.  
-Text: `$<name> = <expression | "template">`
+Set a variable to a value, an expression or a position. Background: runs. Body: none.  
+Text: `$<name> = <expression | "template" | point> | $<point>.x = …`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `variableName` | varWrite (number, boolean, string) |  |  |  |  | **required** |
-| pos 2 | `variableExpr` | expr |  |  |  |  | **required**; An expression; a template for a text variable. |
+| pos 1 | `variableName` | varWrite (number, boolean, string, point) |  |  |  |  | **required** |
+| pos 2 | `variableExpr` | expr |  |  |  |  | **required**; An expression; a template for a text variable; for a point: here, lastTarget, another point ($p, $pts[$i]), poseOf(…) or a saved point's name. |
 
-#### STEP ListOp — List
+#### STEP ListOp — Set Variable (List)
 
 Append, insert, remove, set, sort or copy list elements. Background: runs. Body: none.  
 Text: `$<list>.append(…) | .insert(i, …) | .removeAt(i) | .clear() | [i] = … | [i].field = … | .sort(by=…, desc) | .reverse() | .copyFrom($other)`
@@ -1515,7 +1526,7 @@ Text: `$<list>.append(…) | .insert(i, …) | .removeAt(i) | .clear() | [i] = �
 | pos 1 | `variableName` | listVar (list) |  |  |  |  | **required** |
 | `action=` | `listAction` | enum |  | "append" | `append` `insert` `removeAt` `clear` `set` `setField` `sort` `reverse` `copyFrom` |  | **required** |
 | `index=` | `listIndex` | integer |  |  | min 0 | `listIndex` | when listAction ∈ {insert, removeAt, set, setField} |
-| `value=` | `listValueExpr` | expr |  |  |  |  | when listAction ∈ {append, insert, set}; For Number and Boolean lists — or a whole value for Points / Objects lists: $pts[i], poseOf(…), jointsOf(…). |
+| `value=` | `listValueExpr` | expr |  |  |  |  | when listAction ∈ {append, insert, set}; For Number and Boolean lists — or a whole value for Points / Objects lists: here, lastTarget, hereJoints, $pts[i], poseOf(…), jointsOf(…). |
 | `fields=` | `listFields` | exprMap |  |  |  |  | when listAction ∈ {append, insert, set, setField}; For Point and Record lists. Append with no fields on a Points list appends the current position. |
 | `from=` | `listSourceVariable` | listVar (list) |  |  |  |  | when listAction ∈ {copyFrom} |
 | `by=` | `listSortField` | text |  |  |  |  | when listAction ∈ {sort}; Empty = the element value. |
@@ -1550,7 +1561,7 @@ Text: `Wait <ms> | Wait until <condition>[, timeout=…][, timedOut=$v][, onTime
 #### STEP SetOutput — Set Output
 
 Turn a digital output on or off, toggle it or pulse it. Background: runs. Body: none.  
-Text: `SetOutput <stb|relay|io> [<device>] <number> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]`
+Text: `SetOutput <$io.<device>.<output>|stb <number>|relay <number>> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1565,7 +1576,7 @@ Text: `SetOutput <stb|relay|io> [<device>] <number> <on|off|toggle|(expr)>[, pul
 #### STEP Tare — Tare Load Cell
 
 Zero a load cell. Background: runs. Body: none.  
-Text: `Tare device=…, pin=…`
+Text: `Tare $io.<device>.<load cell>`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1575,7 +1586,7 @@ Text: `Tare device=…, pin=…`
 #### STEP ReadLoadCell — Read Load Cell
 
 Read a load cell into a variable. Background: runs. Body: none.  
-Text: `ReadLoadCell $<var>, device=…, pin=…[, unit=g]`
+Text: `ReadLoadCell $<var>, $io.<device>.<load cell>[, unit=g]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1586,22 +1597,25 @@ Text: `ReadLoadCell $<var>, device=…, pin=…[, unit=g]`
 
 #### STEP StartRecording — Start Recording
 
-Record a load cell into a list variable. Background: runs. Body: none.  
-Text: `StartRecording $<list>, device=…, pin=…`
+Add a value to a list at an interval, while the program goes on. Background: runs. Body: none.  
+Text: `StartRecording $<list>, value=<expression>[, every=100ms]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
-| pos 1 | `recordVariableName` | listVar (list:Record) |  |  |  |  | **required** |
+| pos 1 | `recordVariableName` | listVar (list) |  |  |  |  | **required**; Samples are added at its end. An Objects list gets {t, v}: t is the milliseconds since the recording started, v the value. |
+| `value=` | `recordValueExpr` | expr |  |  |  |  | A variable, an input or any expression, read again for every sample. Into a Points list: here, or another whole position. |
+| `every=` | `recordIntervalMs` | integer | ms | 100 | min 0 | `recordIntervalMs` | Time between samples. |
 | `device=` | `loadCellDeviceId` | deviceRef |  |  |  |  |  |
 | `pin=` | `loadCellPin` | integer |  |  | min 0 |  |  |
 
 #### STEP StopRecording — Stop Recording
 
-Stop a recording and store its samples. Background: runs. Body: none.  
-Text: `StopRecording device=…, pin=…`
+Stop a recording. Background: runs. Body: none.  
+Text: `StopRecording [$<list>]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
+| pos 1 | `recordVariableName` | listVar (list) |  |  |  |  | The list being recorded into. Empty stops every recording of this program. |
 | `device=` | `loadCellDeviceId` | deviceRef |  |  |  |  |  |
 | `pin=` | `loadCellPin` | integer |  |  | min 0 |  |  |
 
@@ -1633,7 +1647,7 @@ Text: `SerialCommand device=…[, command=…|text="…"][, reply=on, into=$<var
 #### STEP AuxMove — Aux Move
 
 Move an aux axis by a distance or a number of steps. Background: runs. Body: none.  
-Text: `AuxMove device=…, axis=…, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]`
+Text: `AuxMove $aux.<device>.<axis>, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1655,7 +1669,7 @@ Text: `AuxMove device=…, axis=…, distance=…|steps=…[, unit=mm|deg][, vel
 #### STEP AuxContinuous — Aux Continuous Run
 
 Run an aux axis continuously until an Aux Stop. Background: runs. Body: none.  
-Text: `AuxContinuous device=…, axis=…, velocity=…[, accel=…]`
+Text: `AuxContinuous $aux.<device>.<axis>, velocity=…[, accel=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1668,7 +1682,7 @@ Text: `AuxContinuous device=…, axis=…, velocity=…[, accel=…]`
 #### STEP AuxStop — Aux Stop
 
 Stop aux axis motion — ramped or immediate. Background: runs. Body: none.  
-Text: `AuxStop device=…, axis=…[, decel=…][, immediate=on]`
+Text: `AuxStop $aux.<device>.<axis>[, decel=…][, immediate=on]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1680,7 +1694,7 @@ Text: `AuxStop device=…, axis=…[, decel=…][, immediate=on]`
 #### STEP AuxEnable — Aux Motor Enable
 
 Enable or disable the motor drivers of an aux card. Background: runs. Body: none.  
-Text: `AuxEnable device=…, axis=…, on|off`
+Text: `AuxEnable on|off, $aux.<device>.<axis>`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1691,7 +1705,7 @@ Text: `AuxEnable device=…, axis=…, on|off`
 #### STEP GripperAction — Gripper
 
 Open, close or grip to a jaw gap. Background: runs. Body: none.  
-Text: `GripperAction open|close|to <mm>[, device=…, axis=…][, velocity=…][, until=…]`
+Text: `GripperAction open|close|to <mm>[, $aux.<device>.<axis>][, velocity=…][, until=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1709,7 +1723,7 @@ Text: `GripperAction open|close|to <mm>[, device=…, axis=…][, velocity=…][
 #### STEP ConveyorAction — Conveyor
 
 Run a conveyor forward or reverse, or stop it. Background: runs. Body: none.  
-Text: `ConveyorAction forward|reverse|stop[, device=…, axis=…]`
+Text: `ConveyorAction forward|reverse|stop[, $aux.<device>.<axis>]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1760,7 +1774,7 @@ Text: `ConveyorClearQueue <conveyor>`
 #### STEP RotaryIndex — Rotary Index
 
 Index a rotary axis a number of positions. Background: runs. Body: none.  
-Text: `RotaryIndex +1|-1[, count=…][, device=…, axis=…]`
+Text: `RotaryIndex +1|-1[, $aux.<device>.<axis>][, count=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1772,7 +1786,7 @@ Text: `RotaryIndex +1|-1[, count=…][, device=…, axis=…]`
 #### STEP SiloAction — Silo
 
 Home a silo, present its top part at the rim, accept a part onto it, refill it or set its count. Background: runs. Body: none.  
-Text: `SiloAction home|present|accept|refill|setcount[, count=…][, device=…, axis=…]`
+Text: `SiloAction home|present|accept|refill|setcount[, $aux.<device>.<axis>][, count=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1885,7 +1899,7 @@ Text: `status [info|warning|error] "<message>"`
 #### STEP Prompt — Prompt
 
 Ask the operator: show a message with buttons and an optional input. Background: runs. Body: none.  
-Text: `prompt "<message>"[, title=…][, buttons=(…)][, input=number|text][, result=$v][, value=$v][, timeout=…]`
+Text: `prompt "<message>"[, title=…][, buttons=[…]][, input=number|text][, result=$v][, value=$v][, timeout=…]`
 
 | Text | JSON field(s) | Kind | Unit | Default | Allowed | Expr key | Notes |
 |---|---|---|---|---|---|---|---|

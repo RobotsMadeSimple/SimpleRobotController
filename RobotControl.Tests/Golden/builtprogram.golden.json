@@ -11,6 +11,7 @@
       "valueExpression": "$robot.z",
       "items": [{ "value": 1 }],
       "elementType": "Number",
+      "isPoint": false,
       "description": "Golden variable",
       "isBoolean": false,
       "isGlobal": false,

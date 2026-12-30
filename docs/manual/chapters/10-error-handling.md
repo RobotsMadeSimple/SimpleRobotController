@@ -24,14 +24,14 @@ The full table, with what raises each code, is in [Error and Problem Codes](#err
 ![try retry=2: a catchable failure abandons the body and runs it again until the retries are used up; then the catch steps run with the message and code. Fatal errors and codes not in only=(…) go outward.](../figures/flow-try.svg)
 
 ```srs
-var msg: string
-var code: string
+var $msg: string
+var $code: string
 try retry=2, delay=500ms
   RunVision Detect_Parts, pass=$ok
   if not $ok
     raise "No parts found", code=noParts
   end
-catch $msg, code=$code, only=(visionTimeout, noParts)
+catch $msg, code=$code, only=[visionTimeout, noParts]
   status error "Vision failed: {$msg} ({$code})"
   exit
 end
@@ -51,7 +51,7 @@ called routines:
 | `delay=` | Wait between attempts (`500ms`, `2s`). |
 | `catch $msg` | Text variable for the error message (created if not declared). |
 | `code=$code` | Text variable for the error code. |
-| `only=(a, b, …)` | Catch only these codes; others go to the next enclosing Try. Empty = every catchable code. |
+| `only=[a, b, …]` | Catch only these codes; others go to the next enclosing Try. Empty = every catchable code. |
 
 Each catch is logged, e.g. `[Caught waitTimeout] … — retry 1 of 2`. A failure inside the catch steps
 goes outward too.
@@ -87,7 +87,7 @@ if $grams < 5
 end
 ```
 
-A code of your own is always catchable, so an enclosing `try … only=(emptySlot)` can handle exactly
+A code of your own is always catchable, so an enclosing `try … only=[emptySlot]` can handle exactly
 this case. The default code is `userError`. Raising a fatal code (e.g. `motionFault`) is a validator
 warning — no Try could catch it.
 
@@ -99,14 +99,14 @@ kinematics solution, or a joint past its soft limit — the move fails with the 
 ERR_OUTSIDE_REACH. `jointsOf(…)` of an unreachable point fails the same way.
 
 ```srs
-var msg: string
-var code: string
-var skipped = 0
-var parts: list point
+var $msg: string
+var $code: string
+var $skipped = 0
+var $parts: list[point]
 for _, $i in $parts
   try
     JumpL $parts[$i], z=40
-  catch $msg, code=$code, only=(outOfReach)
+  catch $msg, code=$code, only=[outOfReach]
     status warning "Part {$i} skipped: {$msg}"
     $skipped = $skipped + 1
   end

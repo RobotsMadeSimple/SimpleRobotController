@@ -92,6 +92,11 @@ namespace Controller.RobotControl.Execution
                     frame.PulseValue = value;
 
                     ApplyOutput(ctx.Controller, card, number, value, step.OutputDeviceId);
+                    if (step.GcodeOutput)
+                    {
+                        var output = new Gcode.GcodeOutput(card, number);
+                        if (value) ctx.GcodeOutputsOn.Add(output); else ctx.GcodeOutputsOn.Remove(output);
+                    }
 
                     if (pulse > 0 && step.PulseBlocking == true)
                     {

@@ -289,8 +289,16 @@ namespace Controller.RobotControl.Hosting
                 name = Path.GetFileName(name);
                 using (var fs = File.Create(Path.Combine(dir, name)))
                     await context.Request.Body.CopyToAsync(fs);
+                AllowAnyOrigin(context);
                 context.Response.StatusCode = 200;
                 await context.Response.WriteAsync(name);
+            });
+
+            app.MapMethods("/gcode/{name}", ["OPTIONS"], (string name, HttpContext context) =>
+            {
+                AllowAnyOrigin(context);
+                context.Response.Headers["Access-Control-Allow-Methods"] = "GET, DELETE, OPTIONS";
+                context.Response.StatusCode = 204;
             });
 
             app.MapGet("/gcode", (HttpContext context) =>
@@ -319,13 +327,14 @@ namespace Controller.RobotControl.Hosting
                 var path = Path.Combine(dir, Path.GetFileName(name));
                 if (!File.Exists(path)) { context.Response.StatusCode = 404; return; }
                 File.Delete(path);
+                AllowAnyOrigin(context);
                 context.Response.StatusCode = 200;
             });
         }
 
         // ── G-code streaming (WebSocket) ──────────────────────────────────────
         // Text frames in (one or more newline-separated lines), a reply line per G-code
-        // line ("ok" / "error:…"). Single-char realtime frames: '?' status, '!' / 0x18 stop.
+        // line ("ok" / "error:…"). Single-char realtime frames: '?' status, '!' / 0x18 stop, '~' continue.
         private static void MapGcodeStream(WebApplication app, RobotController robot)
         {
             app.Map("/gcode/stream", async context =>
@@ -341,9 +350,20 @@ namespace Controller.RobotControl.Hosting
                 }
 
                 var ct = context.RequestAborted;
+                // Replies come from the session's thread and status reports from this one; a socket
+                // takes one send at a time.
+                var sendLock = new SemaphoreSlim(1, 1);
+                async Task Send(string text)
+                {
+                    await sendLock.WaitAsync();
+                    try { await SendWsText(ws, text); }
+                    finally { sendLock.Release(); }
+                }
+
                 using (var s = session!)
                 {
-                    await SendWsText(ws, Gcode.GcodeStreamSession.Banner);
+                    await Send(Gcode.GcodeStreamSession.Banner);
+                    s.Start(reply => Send(reply).GetAwaiter().GetResult());
                     var buffer = new byte[4096];
                     var pending = new System.Text.StringBuilder();
                     try
@@ -357,8 +377,9 @@ namespace Controller.RobotControl.Hosting
                             // Whole-frame realtime controls.
                             if (chunk.Length == 1)
                             {
-                                if (chunk[0] == '?') { await SendWsText(ws, s.Status()); continue; }
-                                if (chunk[0] == '!' || chunk[0] == '\x18') { s.Stop(); await SendWsText(ws, "ok"); continue; }
+                                if (chunk[0] == '?') { await Send(s.Status()); continue; }
+                                if (chunk[0] == '!' || chunk[0] == '\x18') { s.Stop(); continue; }
+                                if (chunk[0] == '~') { s.Continue(); continue; }
                             }
 
                             pending.Append(chunk);
@@ -367,7 +388,7 @@ namespace Controller.RobotControl.Hosting
                             {
                                 var line = pending.ToString(0, nl);
                                 pending.Remove(0, nl + 1);
-                                await SendWsText(ws, s.Feed(line, ct));
+                                if (!s.Submit(line)) { await Send("error:Too many lines waiting"); return; }
                             }
                         }
                     }

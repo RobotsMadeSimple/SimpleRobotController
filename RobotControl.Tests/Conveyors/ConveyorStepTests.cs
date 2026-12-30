@@ -175,9 +175,12 @@ public sealed class ConveyorStepTests : IDisposable
         _clock.Advance(1);
         Assert.Equal(50, Prop("travel"), 6);
         Assert.Equal(50, Prop("speed"), 6);
-        var names = new Controller.RobotControl.Execution.RobotPropertySource(_rig.Robot, null).List().Select(p => p.Name).ToList();
+        var names = new Controller.RobotControl.Execution.RobotPropertySource(_rig.Robot, null).AllNames().ToList();
         Assert.Contains($"conveyor.{_c.Id}.part.x", names);
         Assert.Contains($"conveyor.{_c.Id}.missed", names);
+        // Offered by its name, and read by either.
+        Assert.Contains(new Controller.RobotControl.Execution.RobotPropertySource(_rig.Robot, null).List(), p => p.Name == $"conveyor.{_c.Name.Replace(' ', '_')}.missed");
+        Assert.Equal(Prop("travel"), _rig.Live($"$conveyor.{_c.Name.Replace(' ', '_')}.travel"), 0);
         Assert.Contains("conveyor", Controller.RobotControl.Execution.RobotPropertySource.Roots);
     }
 

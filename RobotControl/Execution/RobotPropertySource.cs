@@ -134,6 +134,7 @@ namespace Controller.RobotControl.Execution
                 return false;
             }
 
+            name = ById(name);
             if (name.StartsWith("aux.", StringComparison.OrdinalIgnoreCase))
                 return TryGetAux(name, out value);
 
@@ -154,6 +155,55 @@ namespace Controller.RobotControl.Execution
             value = 0;
             return false;
         }
+
+        // ── Names ─────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// <c>aux.Feeder.Lift.position</c> with the ids in place of the names: a device, axis, camera or conveyor
+        /// is written by its name, and by its id as well (as programs did before).
+        /// </summary>
+        private string ById(string name)
+        {
+            if (_robot == null) return name;
+            var parts = name.Split('.');
+            if (parts.Length < 3) return name;
+            switch (parts[0].ToLowerInvariant())
+            {
+                case "aux":
+                {
+                    var devices = _robot.AuxAxisManager.GetConfig().Devices;
+                    var d = Find(devices, parts[1], x => x.Id, x => x.Name);
+                    if (d == null) return name;
+                    parts[1] = d.Id;
+                    if (parts.Length == 4 && !int.TryParse(parts[2], out _) &&
+                        d.Axes.FirstOrDefault(a => parts[2].Equals(DeviceParts.AxisSegment(a), StringComparison.OrdinalIgnoreCase)) is { } axis)
+                        parts[2] = axis.AxisIndex.ToString();
+                    break;
+                }
+                case "camera":
+                    if (_robot.CameraManager?.GetState() is { } cameras && Find(cameras, parts[1], x => x.Id, x => x.Name) is { } c) parts[1] = c.Id;
+                    break;
+                case "conveyor":
+                    if (_robot.Conveyors?.Ids() is { } conveyors && Find(conveyors.Select(x => new ConveyorName(x.Id, x.Name)), parts[1], x => x.Id, x => x.Name) is { } v) parts[1] = v.Id;
+                    break;
+                default: return name;
+            }
+            return string.Join('.', parts);
+        }
+
+        private sealed record ConveyorName(string Id, string Name);
+
+        /// <summary>The item with this id, else the first with this name.</summary>
+        private static T? Find<T>(IEnumerable<T> items, string text, Func<T, string> id, Func<T, string?> name) where T : class
+        {
+            var all = items.ToList();
+            return all.FirstOrDefault(x => id(x).Equals(text, StringComparison.OrdinalIgnoreCase))
+                ?? all.FirstOrDefault(x => text.Equals(DeviceParts.Segment(name(x)), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>How an item is written: its name, or its id when it has none or an earlier one took it.</summary>
+        private static string Written(string id, string? name, HashSet<string> taken) =>
+            DeviceParts.Segment(name) is { } s && taken.Add(s) ? s : id;
 
         // $camera.<cameraId>.calibrated
         private bool TryGetCamera(string name, out double value)
@@ -250,8 +300,26 @@ namespace Controller.RobotControl.Execution
             return null;
         }
 
-        public IEnumerable<(string Name, string Description, string Type)> List()
+        /// <summary>Every name an expression may use: <see cref="List()"/>, the same by id, and an aux axis's
+        /// device and number in any mix (<c>aux.Feeder.0.position</c>).</summary>
+        public IEnumerable<string> AllNames()
         {
+            foreach (var p in List().Concat(List(byId: true))) yield return p.Name;
+            foreach (var d in _robot?.AuxAxisManager.GetConfig().Devices ?? [])
+                foreach (var dev in new[] { d.Id, DeviceParts.Segment(d.Name) })
+                    foreach (var a in d.Axes)
+                        foreach (var axis in new[] { a.AxisIndex.ToString(), DeviceParts.AxisSegment(a) })
+                            if (dev != null && axis != null)
+                                foreach (var prop in a.Role == AuxAxis.AuxAxisRole.Silo ? new[] { "position", "siloCount", "siloHomed" } : ["position"])
+                                    yield return $"aux.{dev}.{axis}.{prop}";
+        }
+
+        public IEnumerable<(string Name, string Description, string Type)> List() => List(byId: false);
+
+        private IEnumerable<(string Name, string Description, string Type)> List(bool byId)
+        {
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string Name(string id, string? name) => byId ? id : Written(id, name, taken);
             foreach (var p in Props)
                 if (p.Group != Group.Robot || _robot != null)
                     yield return (p.Name, p.Description, p.Type);
@@ -259,25 +327,33 @@ namespace Controller.RobotControl.Execution
             if (_robot == null) yield break;
             foreach (var d in _robot.AuxAxisManager.GetConfig().Devices)
             {
-                yield return ($"aux.{d.Id}.moving", $"1 while aux device '{d.Name}' is moving", "boolean");
+                string dev = Name(d.Id, d.Name);
+                var axes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var axisName = d.Axes.ToDictionary(a => a, a => !byId && DeviceParts.AxisSegment(a) is { } s && axes.Add(s) ? s : a.AxisIndex.ToString());
+                yield return ($"aux.{dev}.moving", $"1 while aux device '{d.Name}' is moving", "boolean");
                 foreach (var a in d.Axes)
-                    yield return ($"aux.{d.Id}.{a.AxisIndex}.position",
+                    yield return ($"aux.{dev}.{axisName[a]}.position",
                                   $"Aux '{d.Name}' axis {a.AxisIndex}{(string.IsNullOrEmpty(a.Name) ? "" : $" ({a.Name})")} position (steps)",
                                   "number");
                 foreach (var a in d.Axes.Where(a => a.Role == AuxAxis.AuxAxisRole.Silo))
                 {
-                    yield return ($"aux.{d.Id}.{a.AxisIndex}.siloCount", $"Parts left in silo '{d.Name}' axis {a.AxisIndex}", "number");
-                    yield return ($"aux.{d.Id}.{a.AxisIndex}.siloHomed", $"1 while silo '{d.Name}' axis {a.AxisIndex} is homed", "boolean");
+                    yield return ($"aux.{dev}.{axisName[a]}.siloCount", $"Parts left in silo '{d.Name}' axis {a.AxisIndex}", "number");
+                    yield return ($"aux.{dev}.{axisName[a]}.siloHomed", $"1 while silo '{d.Name}' axis {a.AxisIndex} is homed", "boolean");
                 }
             }
 
-            foreach (var id in CameraIds())
-                yield return ($"camera.{id}.calibrated", $"1 when camera '{id}' has a camera-to-robot calibration", "boolean");
+            taken.Clear();
+            foreach (var cam in _robot.CameraManager?.GetState().ToList() ?? [])
+                yield return ($"camera.{Name(cam.Id, cam.Name)}.calibrated", $"1 when camera '{(string.IsNullOrEmpty(cam.Name) ? cam.Id : cam.Name)}' has a camera-to-robot calibration", "boolean");
 
+            taken.Clear();
             if (_robot.Conveyors is { } conveyors)
                 foreach (var (id, cname) in conveyors.Ids())
+                {
+                    string conveyor = Name(id, cname);
                     foreach (var (prop, desc, type) in Conveyors.ConveyorService.PropertyNames)
-                        yield return ($"conveyor.{id}.{prop}", $"Conveyor '{cname}': {desc}", type);
+                        yield return ($"conveyor.{conveyor}.{prop}", $"Conveyor '{cname}': {desc}", type);
+                }
 
             if (_robot.DeviceManager is { } devices)
                 foreach (var (id, channel, unit) in devices.ListChannels())

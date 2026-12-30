@@ -186,6 +186,14 @@ namespace Controller.RobotControl.Execution
             });
         }
 
+        /// <summary>A path covering many steps is under way: <paramref name="first"/> starts, shown as
+        /// <paramref name="description"/>.</summary>
+        public void PathStarted(ProgramStep first, string description)
+        {
+            StepStarted(first);
+            StepProgress(description);
+        }
+
         /// <summary>
         /// Increments the completed step count and emits the updated progress. A StatusUpdate
         /// step's completion is its message: interpolated, with its warning/error text.
@@ -331,6 +339,15 @@ namespace Controller.RobotControl.Execution
             PublishProgram(global::Controller.RobotControl.Plugins.PluginEvents.ProgramStarted);
         }
 
+        /// <summary>Steps only known once a step runs (a G-code file's lines) join the total. Not inside
+        /// a loop, where completed steps do not count either.</summary>
+        public void AddSteps(int count)
+        {
+            if (count <= 0 || _frames.LoopDepth > 0) return;
+            StepCount += count;
+            _programManager.ApplyStatusUpdate(new ProgramCycleUpdate { ProgramName = ProgramName, MaxStepCount = StepCount });
+        }
+
         public void Resuming()
         {
             // The status guard blocks Running over a terminal Stopped, so the
@@ -464,6 +481,7 @@ namespace Controller.RobotControl.Execution
         /// (see <see cref="Describe"/>); null falls back to the ids.</param>
         public static string StepDescription(ProgramStep step, string? pluginLabel)
         {
+            if (step.Caption != null) return step.Caption;
             var type = step.Type switch
             {
                 StepType.Plugin       => pluginLabel ?? $"{step.PluginId ?? "?"}: {step.PluginStepId ?? "?"}",
@@ -489,6 +507,7 @@ namespace Controller.RobotControl.Execution
                 StepType.SetLocal     => $"Set Local → {(string.IsNullOrEmpty(step.LocalName) ? "None" : step.LocalName)}",
                 StepType.ClearLocal   => "Clear Local",
                 StepType.RunHoming     => "Run Homing",
+                StepType.GcodeProgram  => $"G-code → {step.GcodeFile ?? "typed in the step"}",
                 StepType.AuxMove       => !string.IsNullOrEmpty(step.AuxUnit) && step.AuxDistance.HasValue
                     ? $"Aux Move · axis {step.AuxAxisIndex} · {step.AuxDistance} {step.AuxUnit}"
                     : $"Aux Move · axis {step.AuxAxisIndex} · {step.AuxSteps} steps",

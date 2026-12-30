@@ -15,7 +15,7 @@ const ROOT = path.resolve(HERE, "..");
 const read = p => JSON.parse(fs.readFileSync(path.join(ROOT, p), "utf8"));
 const catalog = read("data/step-catalog.json");
 const symbols = read("data/expression-symbols.json");
-const notes = (await import(pathToFileURL(path.join(HERE, "reference-notes.mjs")).href)).default;
+const { default: notes, targetForms } = await import(pathToFileURL(path.join(HERE, "reference-notes.mjs")).href);
 
 // ── Text-form value words from program-text.md's generated table ──────────
 const textDoc = fs.readFileSync(path.resolve(ROOT, "..", "program-text.md"), "utf8").replace(/\r\n/g, "\n");
@@ -37,7 +37,7 @@ const KIND_TEXT = {
   listVar: "$list", pointRef: "point name", toolRef: "tool name", localRef: "local name",
   routineRef: "routine name", programRef: "program name", visionRef: "vision program name",
   deviceRef: "device name", cameraRef: "camera name", labelRef: "label name", target: "target",
-  axes6: "(x=…, y=…, z=…, rx=…, ry=…, rz=…)", textList: "(a, b, …)", exprMap: "rows: name = expression",
+  axes6: "(x=…, y=…, z=…, rx=…, ry=…, rz=…)", textList: "[a, b, …]", exprMap: "rows: name = expression",
   mappingOut: "rows: key -> $variable", rows: "rows: \"key\" = value", pluginRef: "plugin.step",
 };
 const KIND_TYPE = { // a short "type" word for the parameter table
@@ -77,6 +77,7 @@ const steps = catalog.steps.map(s => {
     showIf: f.showIf ?? null,
     help: f.help ?? "",
     group: f.group ?? "",
+    ...(f.kind === "target" && f.position != null ? { forms: targetForms(s.keyword) } : {}),
   }));
   const bodies = s.fields.filter(f => BODY_KINDS.has(f.kind) && !f.hidden).map(f => f.label);
   return {
@@ -180,14 +181,14 @@ for (const p of symbols.properties.filter(p => !p.pluginId)) {
   let name = p.name, description = p.description;
   const aux = name.match(/^aux\.[^.]+\.(\d+\.)?(position|moving)$/);
   if (aux) {
-    name = aux[1] ? "aux.<deviceId>.<axis>.position" : "aux.<deviceId>.moving";
+    name = aux[1] ? "aux.<device>.<axis>.position" : "aux.<device>.moving";
     description = aux[1] ? "Aux axis position (steps)" : "1 while the aux device is moving";
   }
   if (seen.has(name)) continue;
   seen.add(name);
   props.push({ name: "$" + name, type: p.type, description, group: name.split(".")[0] });
 }
-props.push({ name: "$camera.<cameraId>.calibrated", type: "boolean", description: "1 when the camera has a camera-to-robot calibration", group: "camera" });
+props.push({ name: "$camera.<camera>.calibrated", type: "boolean", description: "1 when the camera has a camera-to-robot calibration", group: "camera" });
 props.push({ name: "$<pluginId>.<name>", type: "number", description: "A running plugin's live property, e.g. $scale.weight", group: "plugin" });
 const io = [
   { name: "$stb.in1 … $stb.in4", description: "Driver board inputs (1/0)" },

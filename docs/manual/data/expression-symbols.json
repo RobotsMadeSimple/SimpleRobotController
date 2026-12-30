@@ -216,29 +216,34 @@
       "type": "number"
     },
     {
-      "name": "aux.AUX_STEPPER_001.moving",
+      "name": "aux.Aux_Stepper.moving",
       "description": "1 while aux device 'Aux Stepper' is moving",
       "type": "boolean"
     },
     {
-      "name": "aux.AUX_STEPPER_001.0.position",
+      "name": "aux.Aux_Stepper.Axis_0_X.position",
       "description": "Aux 'Aux Stepper' axis 0 (Axis 0 (X)) position (steps)",
       "type": "number"
     },
     {
-      "name": "aux.AUX_STEPPER_001.1.position",
+      "name": "aux.Aux_Stepper.Axis_1_Y.position",
       "description": "Aux 'Aux Stepper' axis 1 (Axis 1 (Y)) position (steps)",
       "type": "number"
     },
     {
-      "name": "aux.AUX_STEPPER_001.2.position",
+      "name": "aux.Aux_Stepper.Axis_2_Z.position",
       "description": "Aux 'Aux Stepper' axis 2 (Axis 2 (Z)) position (steps)",
       "type": "number"
     },
     {
-      "name": "aux.AUX_STEPPER_001.3.position",
+      "name": "aux.Aux_Stepper.Axis_3_A.position",
       "description": "Aux 'Aux Stepper' axis 3 (Axis 3 (A)) position (steps)",
       "type": "number"
+    },
+    {
+      "name": "camera.Top_Camera.calibrated",
+      "description": "1 when camera 'Top Camera' has a camera-to-robot calibration",
+      "type": "boolean"
     },
     {
       "name": "time_ms",
@@ -550,6 +555,10 @@
     {
       "name": "io.Arduino_Nano.Status_Light",
       "description": "Nano 'Arduino Nano' pin 6 (Neopixel)"
+    },
+    {
+      "name": "io.Arduino_Nano.Load_Cell",
+      "description": "Load cell weight in grams — 'Arduino Nano' pin 10"
     }
   ],
   "plugins": []

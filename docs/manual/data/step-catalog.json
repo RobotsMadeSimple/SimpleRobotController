@@ -145,6 +145,16 @@
       "catchable": true
     },
     {
+      "code": "siloFull",
+      "label": "Silo full",
+      "catchable": true
+    },
+    {
+      "code": "gcodeInvalid",
+      "label": "G-code can't be run",
+      "catchable": true
+    },
+    {
       "code": "userError",
       "label": "Raised error",
       "catchable": true
@@ -210,7 +220,7 @@
       "aliases": [],
       "background": false,
       "body": null,
-      "syntax": "MoveL <target>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]",
+      "syntax": "MoveL <target | x=…, y=…, z=…>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]",
       "summary": "→ {target} · {speed} · blend {blendRadius}",
       "fields": [
         {
@@ -229,7 +239,7 @@
             "stackIndex"
           ],
           "required": false,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
           "props": [
             "pointId",
             "pointName",
@@ -510,7 +520,7 @@
       "aliases": [],
       "background": false,
       "body": null,
-      "syntax": "MoveJ <target>[, speed=…][, offset=(…)][, profile=scurve][, until=…]",
+      "syntax": "MoveJ <target | x=…, y=…, z=…>[, speed=…][, offset=(…)][, profile=scurve][, until=…]",
       "summary": "→ {target} · {speed}",
       "fields": [
         {
@@ -529,7 +539,7 @@
             "stackIndex"
           ],
           "required": false,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
           "props": [
             "pointId",
             "pointName",
@@ -1003,7 +1013,7 @@
             "stackIndex"
           ],
           "required": false,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
           "props": [
             "pointId",
             "pointName",
@@ -1342,7 +1352,7 @@
             "stackIndex"
           ],
           "required": false,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
           "props": [
             "pointId",
             "pointName",
@@ -1646,7 +1656,7 @@
             "stackIndex"
           ],
           "required": false,
-          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
+          "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
           "props": [
             "pointId",
             "pointName",
@@ -2073,64 +2083,173 @@
       ]
     },
     {
-      "type": "SavePosition",
+      "type": "GcodeProgram",
       "category": "motion",
-      "label": "Save Position",
-      "description": "Store the current position (or joint values) in a list or a saved point",
-      "keyword": "SavePosition",
+      "label": "G-code Program",
+      "description": "Run G-code from an uploaded file, or typed into the step",
+      "keyword": "GcodeProgram",
       "aliases": [],
-      "background": true,
+      "background": false,
       "body": null,
-      "syntax": "SavePosition $<list>[, mode=replace|append|insert|set][, index=…][, source=actual|target|joints] | SavePosition point <name>",
-      "summary": "→ {variableName}{pointId} · {savePositionMode}",
+      "syntax": "GcodeProgram \"<file>\"[, zero=robot|current][, local=…][, a=tool|joint4|aux][, $aux.<device>.<axis>] | GcodeProgram text=\"…\"",
+      "summary": "{gcodeFile}",
       "fields": [
         {
-          "key": "savePositionTo",
-          "arg": "to",
+          "key": "gcodeFile",
+          "arg": "",
+          "position": 0,
+          "label": "File",
+          "group": "G-code",
+          "kind": "text",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "A file uploaded on the G-code Files page."
+        },
+        {
+          "key": "gcodeText",
+          "arg": "text",
           "position": null,
-          "label": "Save to",
-          "group": "Destination",
+          "label": "G-code",
+          "group": "G-code",
+          "kind": "text",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "Used when no file is set."
+        },
+        {
+          "key": "gcodeZero",
+          "arg": "zero",
+          "position": null,
+          "label": "Zero",
+          "group": "Zero",
           "kind": "enum",
-          "default": "variable",
+          "default": "active",
           "options": [
             {
-              "value": "variable",
-              "label": "List variable"
+              "value": "active",
+              "label": "Active local frame, else the robot's zero"
             },
             {
-              "value": "point",
-              "label": "Saved point"
+              "value": "robot",
+              "label": "The robot's zero"
+            },
+            {
+              "value": "local",
+              "label": "A local frame"
+            },
+            {
+              "value": "current",
+              "label": "Where the tool is when the step starts"
             }
           ],
           "exprKey": null,
-          "required": false
+          "required": false,
+          "help": "Where the file's X0 Y0 Z0 is. Naming a local frame is enough to use it."
         },
         {
-          "key": "variableName",
-          "arg": "",
-          "position": 0,
-          "label": "List variable",
-          "group": "Destination",
-          "kind": "listVar",
+          "key": "localId",
+          "arg": "local",
+          "position": null,
+          "label": "Local frame",
+          "group": "Zero",
+          "kind": "localRef",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "The frame the G-code's zero sits on.",
+          "props": [
+            "localId",
+            "localName"
+          ]
+        },
+        {
+          "key": "gcodeAxis",
+          "arg": "a",
+          "position": null,
+          "label": "A Axis",
+          "group": "A Axis",
+          "kind": "enum",
+          "default": "default",
+          "options": [
+            {
+              "value": "default",
+              "label": "The robot's setting"
+            },
+            {
+              "value": "tool",
+              "label": "The tool"
+            },
+            {
+              "value": "joint4",
+              "label": "Joint 4, as an axis of its own"
+            },
+            {
+              "value": "aux",
+              "label": "An auxiliary axis"
+            }
+          ],
+          "exprKey": null,
+          "required": false,
+          "help": "What the file's A (or C) drives."
+        },
+        {
+          "key": "auxDeviceId",
+          "arg": "device",
+          "position": null,
+          "label": "Device",
+          "group": "A Axis",
+          "kind": "deviceRef",
           "default": null,
           "exprKey": null,
           "required": false,
           "showIf": {
-            "field": "savePositionTo",
+            "field": "gcodeAxis",
             "in": [
-              "variable"
+              "aux"
             ]
           },
-          "help": "A Points list for a position; an Objects list (fields j1…j4) for joint values.",
-          "varKinds": [
-            "list:Point",
-            "list:Record"
-          ]
+          "help": "The aux IO card."
         },
         {
-          "key": "pointId",
-          "arg": "point",
+          "key": "auxAxisIndex",
+          "arg": "axis",
           "position": null,
+          "label": "Axis",
+          "group": "A Axis",
+          "kind": "integer",
+          "default": 0,
+          "min": 0,
+          "step": 1,
+          "exprKey": null,
+          "required": false,
+          "showIf": {
+            "field": "gcodeAxis",
+            "in": [
+              "aux"
+            ]
+          },
+          "help": "An axis set up as Rotary (A in degrees) or Linear (A in mm)."
+        }
+      ]
+    },
+    {
+      "type": "SavePosition",
+      "category": "motion",
+      "label": "Save Position",
+      "description": "Save the robot's current position to a saved point",
+      "keyword": "SavePosition",
+      "aliases": [],
+      "background": true,
+      "body": null,
+      "syntax": "SavePosition <point>[, source=target]",
+      "summary": "→ {pointId}{variableName}",
+      "fields": [
+        {
+          "key": "pointId",
+          "arg": "",
+          "position": 0,
           "label": "Saved point",
           "group": "Destination",
           "kind": "pointRef",
@@ -2143,66 +2262,11 @@
               "point"
             ]
           },
-          "help": "Overwritten (or created) with the current position; recorded in the points history.",
+          "help": "Overwritten (or created) with the position; recorded in the points history.",
           "props": [
             "pointId",
             "pointName"
           ]
-        },
-        {
-          "key": "savePositionMode",
-          "arg": "mode",
-          "position": null,
-          "label": "Mode",
-          "group": "Destination",
-          "kind": "enum",
-          "default": "replace",
-          "options": [
-            {
-              "value": "replace",
-              "label": "Replace the list"
-            },
-            {
-              "value": "append",
-              "label": "Append"
-            },
-            {
-              "value": "insert",
-              "label": "Insert at index"
-            },
-            {
-              "value": "set",
-              "label": "Set at index"
-            }
-          ],
-          "exprKey": null,
-          "required": false,
-          "showIf": {
-            "field": "savePositionTo",
-            "in": [
-              "variable"
-            ]
-          }
-        },
-        {
-          "key": "savePositionIndex",
-          "arg": "index",
-          "position": null,
-          "label": "Index",
-          "group": "Destination",
-          "kind": "integer",
-          "default": null,
-          "min": 0,
-          "step": 1,
-          "exprKey": "savePositionIndex",
-          "required": false,
-          "showIf": {
-            "field": "savePositionMode",
-            "in": [
-              "insert",
-              "set"
-            ]
-          }
         },
         {
           "key": "savePositionSource",
@@ -2228,7 +2292,108 @@
           ],
           "exprKey": null,
           "required": false,
-          "help": "Joint values go into an Objects list as {j1, j2, j3, j4} — what Move to Joints and poseOf() read."
+          "help": "joints is only for the older form that saves to a variable."
+        },
+        {
+          "key": "savePositionTo",
+          "arg": "to",
+          "position": null,
+          "label": "Save to",
+          "group": "Destination",
+          "kind": "enum",
+          "default": "variable",
+          "options": [
+            {
+              "value": "point",
+              "label": "Saved point"
+            },
+            {
+              "value": "variable",
+              "label": "Variable"
+            }
+          ],
+          "exprKey": null,
+          "required": false,
+          "help": "variable is the older form; use Set Variable or List with here instead."
+        },
+        {
+          "key": "variableName",
+          "arg": "var",
+          "position": null,
+          "label": "Variable",
+          "group": "Destination",
+          "kind": "listVar",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "showIf": {
+            "field": "savePositionTo",
+            "in": [
+              "variable"
+            ]
+          },
+          "help": "One point or a Points list for a position; an Objects list (fields j1…j4) for joint values.",
+          "varKinds": [
+            "point",
+            "list:Point",
+            "list:Record"
+          ]
+        },
+        {
+          "key": "savePositionMode",
+          "arg": "mode",
+          "position": null,
+          "label": "List action",
+          "group": "Destination",
+          "kind": "enum",
+          "default": "replace",
+          "options": [
+            {
+              "value": "append",
+              "label": "Append"
+            },
+            {
+              "value": "insert",
+              "label": "Insert at index"
+            },
+            {
+              "value": "set",
+              "label": "Set at index"
+            },
+            {
+              "value": "replace",
+              "label": "Replace the list"
+            }
+          ],
+          "exprKey": null,
+          "required": false,
+          "showIf": {
+            "field": "savePositionTo",
+            "in": [
+              "variable"
+            ]
+          },
+          "help": "Only for a list; one point is always replaced."
+        },
+        {
+          "key": "savePositionIndex",
+          "arg": "index",
+          "position": null,
+          "label": "Index",
+          "group": "Destination",
+          "kind": "integer",
+          "default": null,
+          "min": 0,
+          "step": 1,
+          "exprKey": "savePositionIndex",
+          "required": false,
+          "showIf": {
+            "field": "savePositionMode",
+            "in": [
+              "insert",
+              "set"
+            ]
+          }
         }
       ]
     },
@@ -2772,7 +2937,7 @@
       "aliases": [],
       "background": true,
       "body": "tryCatch",
-      "syntax": "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=(…)] …] end",
+      "syntax": "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=[…]] …] end",
       "summary": "retry {tryRetries} · {catchCodes}",
       "fields": [
         {
@@ -2886,6 +3051,14 @@
             {
               "value": "siloEmpty",
               "label": "Silo empty"
+            },
+            {
+              "value": "siloFull",
+              "label": "Silo full"
+            },
+            {
+              "value": "gcodeInvalid",
+              "label": "G-code can't be run"
             },
             {
               "value": "userError",
@@ -3205,12 +3378,12 @@
       "type": "SetVariable",
       "category": "variables",
       "label": "Set Variable",
-      "description": "Assign a value or expression to a variable",
+      "description": "Set a variable to a value, an expression or a position",
       "keyword": "$",
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "$<name> = <expression | \"template\">",
+      "syntax": "$<name> = <expression | \"template\" | point> | $<point>.x = …",
       "summary": "${variableName} = {variableExpr}",
       "fields": [
         {
@@ -3226,7 +3399,8 @@
           "varKinds": [
             "number",
             "boolean",
-            "string"
+            "string",
+            "point"
           ]
         },
         {
@@ -3239,14 +3413,14 @@
           "default": null,
           "exprKey": null,
           "required": true,
-          "help": "An expression; a template for a text variable."
+          "help": "An expression; a template for a text variable; for a point: here, lastTarget, another point ($p, $pts[$i]), poseOf(…) or a saved point's name."
         }
       ]
     },
     {
       "type": "ListOp",
       "category": "variables",
-      "label": "List",
+      "label": "Set Variable (List)",
       "description": "Append, insert, remove, set, sort or copy list elements",
       "keyword": "$",
       "aliases": [],
@@ -3358,7 +3532,7 @@
               "set"
             ]
           },
-          "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: $pts[i], poseOf(…), jointsOf(…)."
+          "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: here, lastTarget, hereJoints, $pts[i], poseOf(…), jointsOf(…)."
         },
         {
           "key": "listFields",
@@ -3641,7 +3815,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "SetOutput <stb|relay|io> [<device>] <number> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]",
+      "syntax": "SetOutput <$io.<device>.<output>|stb <number>|relay <number>> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]",
       "summary": "{outputCard} {outputNumber} → {outputValue}{outputAction}",
       "fields": [
         {
@@ -3775,7 +3949,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "Tare device=…, pin=…",
+      "syntax": "Tare $io.<device>.<load cell>",
       "summary": "{loadCellDeviceId} pin {loadCellPin}",
       "fields": [
         {
@@ -3813,7 +3987,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "ReadLoadCell $<var>, device=…, pin=…[, unit=g]",
+      "syntax": "ReadLoadCell $<var>, $io.<device>.<load cell>[, unit=g]",
       "summary": "${variableName} ← {loadCellDeviceId} pin {loadCellPin}",
       "fields": [
         {
@@ -3893,12 +4067,12 @@
       "type": "StartRecording",
       "category": "io",
       "label": "Start Recording",
-      "description": "Record a load cell into a list variable",
+      "description": "Add a value to a list at an interval, while the program goes on",
       "keyword": "StartRecording",
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "StartRecording $<list>, device=…, pin=…",
+      "syntax": "StartRecording $<list>, value=<expression>[, every=100ms]",
       "summary": "${recordVariableName}",
       "fields": [
         {
@@ -3911,9 +4085,37 @@
           "default": null,
           "exprKey": null,
           "required": true,
+          "help": "Samples are added at its end. An Objects list gets {t, v}: t is the milliseconds since the recording started, v the value.",
           "varKinds": [
-            "list:Record"
+            "list"
           ]
+        },
+        {
+          "key": "recordValueExpr",
+          "arg": "value",
+          "position": null,
+          "label": "Value",
+          "group": "Recording",
+          "kind": "expr",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "A variable, an input or any expression, read again for every sample. Into a Points list: here, or another whole position."
+        },
+        {
+          "key": "recordIntervalMs",
+          "arg": "every",
+          "position": null,
+          "label": "Interval",
+          "group": "Recording",
+          "kind": "integer",
+          "unit": "ms",
+          "default": 100,
+          "min": 0,
+          "step": 1,
+          "exprKey": "recordIntervalMs",
+          "required": false,
+          "help": "Time between samples."
         },
         {
           "key": "loadCellDeviceId",
@@ -3945,14 +4147,29 @@
       "type": "StopRecording",
       "category": "io",
       "label": "Stop Recording",
-      "description": "Stop a recording and store its samples",
+      "description": "Stop a recording",
       "keyword": "StopRecording",
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "StopRecording device=…, pin=…",
-      "summary": "{loadCellDeviceId} pin {loadCellPin}",
+      "syntax": "StopRecording [$<list>]",
+      "summary": "${recordVariableName}",
       "fields": [
+        {
+          "key": "recordVariableName",
+          "arg": "",
+          "position": 0,
+          "label": "List",
+          "group": "Recording",
+          "kind": "listVar",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "The list being recorded into. Empty stops every recording of this program.",
+          "varKinds": [
+            "list"
+          ]
+        },
         {
           "key": "loadCellDeviceId",
           "arg": "device",
@@ -4037,6 +4254,112 @@
       ]
     },
     {
+      "type": "SerialCommand",
+      "category": "io",
+      "label": "Send Serial Command",
+      "description": "Send a command to a serial device, optionally waiting for a reply",
+      "keyword": "SerialCommand",
+      "aliases": [],
+      "background": true,
+      "body": null,
+      "syntax": "SerialCommand device=…[, command=…|text=\"…\"][, reply=on, into=$<var>][, timeout=…]",
+      "summary": "{serialDeviceId} {serialCommandId}{serialText}",
+      "fields": [
+        {
+          "key": "serialDeviceId",
+          "arg": "device",
+          "position": 0,
+          "label": "Device",
+          "group": "Serial",
+          "kind": "deviceRef",
+          "default": null,
+          "exprKey": null,
+          "required": true,
+          "help": "The serial device to send to.",
+          "props": [
+            "serialDeviceId",
+            "serialDeviceName"
+          ]
+        },
+        {
+          "key": "serialCommandId",
+          "arg": "command",
+          "position": null,
+          "label": "Saved command",
+          "group": "Serial",
+          "kind": "text",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "A saved command's id. Leave empty to send raw text instead."
+        },
+        {
+          "key": "serialText",
+          "arg": "text",
+          "position": null,
+          "label": "Text",
+          "group": "Serial",
+          "kind": "template",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "help": "Raw line to send when no saved command is chosen. Supports {{expression}} interpolation."
+        },
+        {
+          "key": "serialExpectReply",
+          "arg": "reply",
+          "position": null,
+          "label": "Wait for reply",
+          "group": "Reply",
+          "kind": "bool",
+          "default": false,
+          "exprKey": null,
+          "required": false
+        },
+        {
+          "key": "serialResultVariable",
+          "arg": "into",
+          "position": null,
+          "label": "Into variable",
+          "group": "Reply",
+          "kind": "varWrite",
+          "default": null,
+          "exprKey": null,
+          "required": false,
+          "showIf": {
+            "field": "serialExpectReply",
+            "in": [
+              "true"
+            ]
+          },
+          "help": "The first reply line is stored here.",
+          "varKinds": [
+            "string"
+          ]
+        },
+        {
+          "key": "serialTimeoutMs",
+          "arg": "timeout",
+          "position": null,
+          "label": "Reply timeout",
+          "group": "Reply",
+          "kind": "integer",
+          "unit": "ms",
+          "default": 1000,
+          "min": 0,
+          "step": 1,
+          "exprKey": null,
+          "required": false,
+          "showIf": {
+            "field": "serialExpectReply",
+            "in": [
+              "true"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "type": "AuxMove",
       "category": "io",
       "label": "Aux Move",
@@ -4045,7 +4368,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "AuxMove device=…, axis=…, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]",
+      "syntax": "AuxMove $aux.<device>.<axis>, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]",
       "summary": "axis {auxAxisIndex} · {auxDistance}{auxSteps}",
       "fields": [
         {
@@ -4252,7 +4575,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "AuxContinuous device=…, axis=…, velocity=…[, accel=…]",
+      "syntax": "AuxContinuous $aux.<device>.<axis>, velocity=…[, accel=…]",
       "summary": "axis {auxAxisIndex} · {auxVelocity}",
       "fields": [
         {
@@ -4336,7 +4659,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "AuxStop device=…, axis=…[, decel=…][, immediate=on]",
+      "syntax": "AuxStop $aux.<device>.<axis>[, decel=…][, immediate=on]",
       "summary": "axis {auxAxisIndex}",
       "fields": [
         {
@@ -4398,7 +4721,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "AuxEnable device=…, axis=…, on|off",
+      "syntax": "AuxEnable on|off, $aux.<device>.<axis>",
       "summary": "{auxEnable}",
       "fields": [
         {
@@ -4448,7 +4771,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "GripperAction open|close|to <mm>[, device=…, axis=…][, velocity=…][, until=…]",
+      "syntax": "GripperAction open|close|to <mm>[, $aux.<device>.<axis>][, velocity=…][, until=…]",
       "summary": "{gripperAction} {gripTargetMm}",
       "fields": [
         {
@@ -4621,7 +4944,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "ConveyorAction forward|reverse|stop[, device=…, axis=…]",
+      "syntax": "ConveyorAction forward|reverse|stop[, $aux.<device>.<axis>]",
       "summary": "{conveyorAction}",
       "fields": [
         {
@@ -4844,7 +5167,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "RotaryIndex +1|-1[, count=…][, device=…, axis=…]",
+      "syntax": "RotaryIndex +1|-1[, $aux.<device>.<axis>][, count=…]",
       "summary": "{rotaryDirection} × {rotaryCount}",
       "fields": [
         {
@@ -4912,12 +5235,12 @@
       "type": "SiloAction",
       "category": "io",
       "label": "Silo",
-      "description": "Home a silo, present its top part at the rim, refill it or set its count",
+      "description": "Home a silo, present its top part at the rim, accept a part onto it, refill it or set its count",
       "keyword": "SiloAction",
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "SiloAction home|present|refill|setcount[, count=…][, device=…, axis=…]",
+      "syntax": "SiloAction home|present|accept|refill|setcount[, $aux.<device>.<axis>][, count=…]",
       "summary": "{siloAction} {siloCount}",
       "fields": [
         {
@@ -4938,6 +5261,10 @@
               "label": "Present"
             },
             {
+              "value": "Accept",
+              "label": "Accept"
+            },
+            {
               "value": "Refill",
               "label": "Refill"
             },
@@ -4948,7 +5275,7 @@
           ],
           "exprKey": null,
           "required": true,
-          "help": "Present needs the silo homed (siloNotHomed) and a part in it (siloEmpty) — both catchable."
+          "help": "Present needs the silo homed (siloNotHomed) and a part in it (siloEmpty); Accept needs it homed and not full (siloFull) — all catchable."
         },
         {
           "key": "siloCount",
@@ -5444,7 +5771,7 @@
       "aliases": [],
       "background": true,
       "body": null,
-      "syntax": "prompt \"<message>\"[, title=…][, buttons=(…)][, input=number|text][, result=$v][, value=$v][, timeout=…]",
+      "syntax": "prompt \"<message>\"[, title=…][, buttons=[…]][, input=number|text][, result=$v][, value=$v][, timeout=…]",
       "summary": "{promptMessage}",
       "fields": [
         {

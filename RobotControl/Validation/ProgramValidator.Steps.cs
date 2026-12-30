@@ -81,7 +81,7 @@ namespace Controller.RobotControl.Validation
                 if (!string.IsNullOrEmpty(s.ViaPointNameExpr))
                 {
                     var expr = s.ViaPointNameExpr;
-                    if (MoveTargetResolver.TryParsePointsRef(expr, out var refName, out var idxExpr) && IsList(refName))
+                    if (MoveTargetResolver.TryParsePointsRef(expr, IsPoint, out var refName, out var idxExpr) && IsList(refName))
                     {
                         CheckPointList(refName, at, "via");
                         if (!string.IsNullOrWhiteSpace(idxExpr)) CheckExpr(idxExpr, at, "via");
@@ -210,6 +210,9 @@ namespace Controller.RobotControl.Validation
                 var mode = string.IsNullOrEmpty(s.SavePositionMode) ? "replace" : s.SavePositionMode;
                 if (mode is not ("replace" or "append" or "insert" or "set"))
                     Add(at, ValidationCodes.MissingField, $"Mode '{mode}' must be replace, append, insert or set", "savePositionMode");
+                else if (mode != "replace" && s.SavePositionTo != "point" && !string.IsNullOrWhiteSpace(s.VariableName)
+                         && IsPoint(s.VariableName.Trim().TrimStart('$')))
+                    Add(at, ValidationCodes.UnsupportedOnStep, "This variable is one point — use mode replace", "savePositionMode");
                 else if (mode is "insert" or "set" && s.SavePositionIndex is < 0 && !HasExpr(s, "savePositionIndex"))
                     Add(at, ValidationCodes.MissingField, "The index cannot be negative", "savePositionIndex");
             }
@@ -256,13 +259,20 @@ namespace Controller.RobotControl.Validation
                     return;
                 }
 
+                if (sym is { Single: true } && action is not ("set" or "setField" or "copyFrom"))
+                {
+                    Add(at, ValidationCodes.UnsupportedOnStep, $"'${name}' is one point, not a list — set it, or one of its axes", "listAction");
+                    return;
+                }
+
                 // The element type decides what an action needs; unknown (no list) = check only what is typed.
                 ListElementType? et = sym?.ElementType;
                 bool scalar = et is ListElementType.Number or ListElementType.Boolean;
 
                 if (action is "insert" or "removeAt" or "set" or "setField")
                 {
-                    if (s.ListIndex is null && !HasExpr(s, "listIndex"))
+                    if (sym is { Single: true }) { /* there is only one element */ }
+                    else if (s.ListIndex is null && !HasExpr(s, "listIndex"))
                         Add(at, ValidationCodes.MissingField, "No index is set — index 0 is used", "listIndex", ValidationSeverity.Warning);
                     else if (s.ListIndex is < 0 && !HasExpr(s, "listIndex"))
                         Add(at, ValidationCodes.MissingField, "The index cannot be negative", "listIndex");
@@ -272,7 +282,9 @@ namespace Controller.RobotControl.Validation
                 {
                     bool hasValue  = !string.IsNullOrWhiteSpace(s.ListValueExpr);
                     bool hasFields = s.ListFields is { Count: > 0 };
-                    if (hasValue) CheckExpr(s.ListValueExpr, at, "listValueExpr");
+                    bool here = HereWord.TryParse(s.ListValueExpr, out var source) && !scalar
+                                && !(et == ListElementType.Point && source == SavePositionStep.JointsSource);
+                    if (hasValue && !here) CheckExpr(s.ListValueExpr, at, "listValueExpr");
                     if (scalar)
                     {
                         bool valueField = hasFields && s.ListFields!.Keys.Any(k => string.Equals(k?.Trim(), "value", StringComparison.OrdinalIgnoreCase));
@@ -284,10 +296,10 @@ namespace Controller.RobotControl.Validation
                     else if (et is ListElementType.Point or ListElementType.Record)
                     {
                         // A whole value ($pts[i], poseOf(…), jointsOf(…)) is fine; a plain number is not.
-                        bool wholeValue = hasValue && !hasFields && ExpressionEvaluator.IsValueExpression(s.ListValueExpr!);
+                        bool wholeValue = hasValue && !hasFields && (here || ExpressionEvaluator.IsValueExpression(s.ListValueExpr!));
                         if (hasValue && !wholeValue)
                             Add(at, ValidationCodes.UnsupportedOnStep,
-                                $"A {et} list element takes fields or a whole value ($list[i], poseOf(…), jointsOf(…)), not a single number", "listValueExpr");
+                                $"A {et} list element takes fields or a whole value ({(et == ListElementType.Point ? "here" : "hereJoints")}, $list[i], poseOf(…), jointsOf(…)), not a single number", "listValueExpr");
                         if (!hasFields && !wholeValue && !(et == ListElementType.Point && action == "append"))
                             Add(at, ValidationCodes.MissingField,
                                 et == ListElementType.Point ? "No axes are set (x, y, z, rx, ry, rz)" : "No fields are set", "listFields");
@@ -330,6 +342,41 @@ namespace Controller.RobotControl.Validation
                                 $"Cannot copy a {srcSym.ElementType} list into '${name}', a {to} list", "listSourceVariable");
                     }
                 }
+            }
+
+            // ── StartRecording / StopRecording ────────────────────────────────
+
+            private Sym? CheckRecordingList(ProgramStep s, At at)
+            {
+                var name = s.RecordVariableName!.Trim().TrimStart('$');
+                var sym = Lookup(name);
+                if (sym is { Kind: SymKind.List }) return sym;
+                Add(at, ValidationCodes.UnknownVariable,
+                    sym == null ? $"Unknown list variable '${name}'" : $"'${name}' is not a list variable", "recordVariableName");
+                return null;
+            }
+
+            private void ValidateStartRecording(ProgramStep s, At at)
+            {
+                bool cell = !string.IsNullOrEmpty(s.LoadCellDeviceId) && s.LoadCellPin != null;
+                if (string.IsNullOrWhiteSpace(s.RecordValueExpr))
+                {
+                    if (!cell) Add(at, ValidationCodes.MissingField, "Nothing to record: set a value, or a load cell's device and pin",
+                                   "recordValueExpr", ValidationSeverity.Warning);
+                    return;
+                }
+                if (cell) Add(at, ValidationCodes.UnsupportedOnStep, "A value and a load cell are both set: the value is recorded", "recordValueExpr",
+                              ValidationSeverity.Warning);
+                bool here = HereWord.TryParse(s.RecordValueExpr, out var source);
+                if (!here) CheckExpr(s.RecordValueExpr, at, "recordValueExpr");
+                if (s.RecordIntervalMs is < 1 && !HasExpr(s, "recordIntervalMs"))
+                    Add(at, ValidationCodes.MissingField, "The interval must be at least 1 ms", "recordIntervalMs");
+                if (string.IsNullOrWhiteSpace(s.RecordVariableName) || CheckRecordingList(s, at) is not { } list) return;
+                bool whole = here || ExpressionEvaluator.IsValueExpression(s.RecordValueExpr);
+                if (list.ElementType == ListElementType.Point && (!whole || source == SavePositionStep.JointsSource))
+                    Add(at, ValidationCodes.UnsupportedOnStep, "A Points list records a position: here, $point or poseOf(…)", "recordValueExpr");
+                else if (here && list.ElementType is ListElementType.Number or ListElementType.Boolean)
+                    Add(at, ValidationCodes.UnsupportedOnStep, $"A {list.ElementType} list can't hold a position: use a Points or an Objects list", "recordValueExpr");
             }
 
             private void CheckListFields(ProgramStep s, At at, ListElementType? et)

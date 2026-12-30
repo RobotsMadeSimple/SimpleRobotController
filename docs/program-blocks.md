@@ -594,6 +594,20 @@ per-field `expressions`) and is expanded into `MoveL`/`ThreadMove` steps at
 runtime. `cncDxfFile` and `cncSafeZ` are convenience fields; `cncProgramSteps`
 holds pre-baked steps from older app versions.
 
+### GcodeProgram
+Runs G-code as moves. The codes, settings and streaming are in [gcode.md](gcode.md).
+| Field | Meaning |
+|---|---|
+| `gcodeFile` | A file in the `gcode/` folder, e.g. `"part.nc"`. |
+| `gcodeText` | G-code typed into the step; used when `gcodeFile` is empty. |
+| `gcodeZero` | Where X0 Y0 Z0 is: `active` (default), `robot`, `local` or `current`. |
+| `localId` / `localName` | The local frame the zero sits on. |
+| `gcodeAxis` | What `A` drives: `default` (the robot's setting), `tool`, `joint4` (joint 4 is an axis of its own while the step runs) or `aux`. |
+| `auxDeviceId` / `auxAxisIndex` | The auxiliary axis, for `aux`. Its type must be Rotary (`A` in degrees) or Linear (`A` in mm). |
+
+The whole file is checked before the first move. It fails with the catchable `gcodeInvalid` (a
+missing file or an unsupported line) or `outOfReach`.
+
 ---
 
 ## Status
@@ -727,7 +741,7 @@ also goes outward. Each catch is logged (`[Caught <code>] <message> — retry 1 
 
 **Catchable codes:** `waitTimeout`, `visionTimeout`, `visionFailed`, `httpFailed`,
 `httpTimeout`, `receiveTimeout`, `pluginFailed`, `pluginTimeout`, `pluginNotRunning`,
-`promptTimeout`, `pointNotFound`, `arcDegenerate`, `indexOutOfRange`, `outOfReach`, `userError` and any
+`promptTimeout`, `pointNotFound`, `arcDegenerate`, `indexOutOfRange`, `outOfReach`, `gcodeInvalid`, `userError` and any
 RaiseError code of your own. **Fatal, never caught:** motion faults and joint limits, driver
 disconnects, e-stop, a user Stop, unknown variables, expression syntax errors and writes to
 computed variables — these are authoring or hardware problems a Try must not hide. What the
