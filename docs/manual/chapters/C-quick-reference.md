@@ -4,11 +4,11 @@
 
 ```srs
 #!srs 1
-var count = 0                    # number (default type)
-var ok: bool = off
-var msg: string
-var pts: list point
-computed done: bool = $count >= 12
+var $count = 0                    # number (default type)
+var $ok: bool = off
+var $msg: string
+var $pts: list[point]
+computed $done: bool = $count >= 12
 
 ## Setup
 SetTool Gripper
@@ -43,8 +43,9 @@ status "Done: {$count}"
 | `MoveL Pick1, until=$stb.in2, untilFlag=$hit` | stop when an input comes on |
 | `SetSpeedFactor 25` | this program at 25 % |
 | `SetLocal Fixture1` … `ClearLocal` | work in a local frame |
-| `SavePosition $pts, mode=append` | remember where the robot is |
-| `SavePosition $home, source=joints` | remember the joint values |
+| `SavePosition Pick1` | save where the robot is to a point |
+| `$pts.append(here)` | add where the robot is to a list |
+| `$home.append(hereJoints)` | remember the joint values |
 
 ## Card 3 — Flow
 
@@ -77,9 +78,9 @@ call PickPart(slot=$i), out picked=$ok
 | `stopwatch start $lap` | start / stop / reset a stopwatch |
 | `SetOutput stb 1 on` · `SetOutput relay 2 on, pulse=250ms` · `SetOutput stb 2 toggle` | outputs |
 | `Wait 500ms` · `Wait until $stb.in1, timeout=5s, onTimeout=error` | waits |
-| `ReadLoadCell $g, device=Arduino_Nano, pin=2` | read a load cell |
+| `ReadLoadCell $g, $io.Arduino_Nano.Load_Cell` | read a load cell |
 | `GripperAction open` · `GripperAction close` · `GripperAction to 25` | gripper |
-| `status "…"` · `status warning "…"` · `prompt "…", buttons=("Yes", "No"), result=$c` | operator |
+| `status "…"` · `status warning "…"` · `prompt "…", buttons=["Yes", "No"], result=$c` | operator |
 
 ## Card 5 — Expressions
 

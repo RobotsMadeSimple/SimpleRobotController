@@ -59,8 +59,8 @@ MoveL Pick1, speed=50
 ```srs
 #!srs 1
 @program {"name": "Pick and place", "isRoutine": false}   # only in exported files
-var count = 0                                             # declarations first
-var parts: list point
+var $count = 0                                             # declarations first
+var $parts: list[point]
 ## Setup                                                  # then the steps
 SetTool Gripper
 ```
@@ -101,6 +101,16 @@ shows its new name.
   them and can restore one (restoring is itself a new revision).
 - A program can be exported and imported as a `.srs` text file. Importing creates fresh step ids.
 - Parse errors block saving in Text view; validation errors do not block saving, they block running.
+
+### Programs from an older controller
+
+Each program remembers the controller version that last saved it, and the history shows it next to each
+revision. When a controller update changes how a step is stored, programs saved before it are converted
+when the controller starts, and imported or restored ones when they are saved. The program as it was
+stays in its history, so it can be restored or compared.
+
+Text is read in its older spelling too: `var count`, `list number` and `(1, 2, 3)` mean the same as
+`var $count`, `list[number]` and `[1, 2, 3]`. Format rewrites them the new way.
 
 ## Program settings
 

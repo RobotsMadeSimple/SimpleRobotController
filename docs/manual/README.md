@@ -25,6 +25,9 @@ the Playwright Chromium in `../SimpleRobotApp/node_modules`).
 Links inside chapters: `#<chapter id>` (e.g. `#motion`) points to a chapter, `#ref-<StepType>` (e.g.
 `#ref-MoveL`) to an instruction entry in `reference.json`.
 
+The part marked `"manual": "gcode"` is a manual of its own in the app, opened from the G-code builder;
+the PDF prints it after the appendices. Its chapters are numbered G1, G2 and so on.
+
 A chapter with `"generated"` in the manifest is its Markdown file followed by a section rendered from
 `reference.json` (`steps`, `functions`, `errorCodes`, `keywords`). Other readers (the app's docs
 viewer) can render the same JSON natively.

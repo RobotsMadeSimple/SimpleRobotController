@@ -104,6 +104,8 @@ internal sealed class BuiltProgramCommands
     private void ExecuteBuiltProgram(CommandMessage msg)
     {
         var p    = CommandJson.LoadParams<ExecuteBuiltProgramParams>(msg);
+        if (_robot.GcodeStreamActive) // a live G-code stream owns the motion queue
+            throw new InvalidOperationException("A G-code stream is running. Stop it before starting a program.");
         var prog = _robot.builtProgramRepo.Get(p.Name);
 
         // Run from a step, breakpoints and step mode (docs/program-language.md §4.2). A start
@@ -284,6 +286,7 @@ internal sealed class BuiltProgramCommands
             PointExists         = (id, n) => _robot.pointRepo.GetById(id) != null || (!string.IsNullOrEmpty(n) && _robot.pointRepo.Get(n) != null),
             ToolExists          = (id, n) => _robot.toolRepo.GetById(id)  != null || (!string.IsNullOrEmpty(n) && _robot.toolRepo.Get(n)  != null),
             LocalExists         = (id, n) => _robot.localRepo.GetById(id) != null || (!string.IsNullOrEmpty(n) && _robot.localRepo.Get(n) != null),
+            Names               = new Language.ControllerSrsNames(_robot),
             GridExists          = id => _robot.gridRepo.Get(id) != null,
             StackExists         = id => _robot.stackRepo.Get(id) != null,
             GridBase            = id => _robot.gridRepo.Get(id) is { } g
@@ -304,7 +307,7 @@ internal sealed class BuiltProgramCommands
             StackNameExists = n => _robot.stackRepo.GetAll().Any(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase)) || _robot.stackRepo.Get(n) != null,
             PluginLookup  = _robot.PluginManager is { } plugins ? id => ValidationPlugin.From(plugins.Get(id)) : null,
             IoNames       = new HashSet<string>(IoSymbols().Select(i => i.Name), StringComparer.OrdinalIgnoreCase),
-            PropertyNames = new HashSet<string>(new RobotPropertySource(_robot, null).List().Select(p => p.Name),
+            PropertyNames = new HashSet<string>(new RobotPropertySource(_robot, null).AllNames(),
                                                 StringComparer.OrdinalIgnoreCase),
         };
     }
@@ -504,7 +507,7 @@ internal sealed class BuiltProgramCommands
                             : "number";
                 object? value = kind switch
                 {
-                    "list"   => list!.Count,
+                    "list"   => list!.Single ? null : list.Count,
                     "string" => v.StringValue ?? "",
                     "image"  => null,
                     _        => v.Value,
@@ -515,6 +518,7 @@ internal sealed class BuiltProgramCommands
                     name         = v.Name,
                     kind,
                     elementType  = list != null ? list.ElementType.ToString() : null,
+                    isPoint      = list?.Single == true,
                     isGlobal     = v.IsGlobal == true,
                     isPersistent = v.IsPersistent == true,
                     value,

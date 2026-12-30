@@ -9,8 +9,7 @@ namespace Controller.RobotControl.Controllers;
 ///
 /// Implementations:
 ///   - <see cref="STB4100.STB4100"/>               — the STB4100 USB HID board (default).
-///   - <see cref="SerialStepper.SerialStepperDriver"/> — an Arduino-class board (Anet V1.5, Uno +
-///     CNC Shield) running SimpleArduino's StepStreamDriver firmware over USB serial.
+///   - <see cref="SerialStepper.SerialStepperDriver"/> — an Arduino-class board (Uno + CNC Shield) running SimpleArduino's StepStreamDriver firmware over USB serial.
 /// Chosen by <see cref="RobotConfig.MotionDriver"/> when the controller starts.
 /// </summary>
 public interface IMotionDriver

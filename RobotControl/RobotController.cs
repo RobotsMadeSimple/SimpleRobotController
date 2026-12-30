@@ -153,7 +153,7 @@ namespace Controller.RobotControl
         // Current Status of Robot
         private Vector6 CurrentPosition = new();  // Actual position of the robot
         public Vector6 GetCurrentPosition() => new Vector6(CurrentPosition.X, CurrentPosition.Y, CurrentPosition.Z, CurrentPosition.RX, CurrentPosition.RY, CurrentPosition.RZ);
-        public bool IsMoving => linearMotionProfiler is not null || jointMotionProfiler is not null || continuousProfiler is not null || IsJogging || IsJointJogging || IsToolJogging;
+        public bool IsMoving => linearMotionProfiler is not null || jointMotionProfiler is not null || continuousProfiler is not null || IsJogging || IsJointJogging || IsToolJogging || TurnMoving;
 
         // Cross-thread motion-busy signal. The motion thread owns all motion state;
         // the program-execution thread must NOT read the profiler fields directly
@@ -537,6 +537,7 @@ namespace Controller.RobotControl
                     // selection, StopJog, fault/bypass, SetHomed, kinematics reconfig)
                     // so this thread stays the sole writer of motion state.
                     DrainControlThreadActions();
+                    ApplyJoint4Use();
 
                     // Execute pending robot commands (creates/updates profilers)
                     RunCommands();
@@ -762,7 +763,7 @@ namespace Controller.RobotControl
             else if (IsToolJogging)
             {
                 StopFollowing();
-                CurrentPosition = toolJoggingMotionProfiler.Update(CurrentPosition);
+                CurrentPosition = ToolJogStep(CurrentPosition);
                 // Calculate IK to get the joint targets for the next Jog movement
                 CurrentJointTargets = _kinematics.InverseKinematics(CurrentPosition, CurrentTool);
                 UpdateJointTargets();
@@ -872,6 +873,7 @@ namespace Controller.RobotControl
 
             // Stop everything: clear profilers, force-stop jogs, halt any program so
             // it cannot keep re-issuing the offending move.
+            StopTurn();
             ClearTrackingMotion();
             linearMotionProfiler = null;
             jointMotionProfiler  = null;
@@ -974,6 +976,7 @@ namespace Controller.RobotControl
 
         private void InitializeKinematics()
         {
+            _joint4Separate = WantsJoint4Separate;
             if (_config.RobotType == RobotTypes.Cnc4Axis)
             {
                 stb.Motor1.Reconfigure(_config.CncStepsPerRevX);
@@ -1000,7 +1003,7 @@ namespace Controller.RobotControl
                     _config.AstroJoint1GearRatio,
                     _config.AstroJoint4GearRatio,
                     _config.AstroCoreXyPulleyPcdMm,
-                    RobotPresets.J4OffsetMm(_config.RobotType));
+                    RobotPresets.J4OffsetMm(_config.RobotType)) { J4Separate = _joint4Separate };
             }
         }
 
@@ -1047,6 +1050,14 @@ namespace Controller.RobotControl
         internal RobotIdentity     Identity           => _identity;
         internal RobotConfig       Config             => _config;
         internal IRobotKinematics  Kinematics         => _kinematics;
+
+        // A live G-code stream owns the motion queue: program runs refuse while it is set,
+        // and it refuses to start while a program runs. Set by GcodeStreamSession owners.
+        private volatile bool _gcodeStreamActive;
+        internal bool GcodeStreamActive { get => _gcodeStreamActive; set => _gcodeStreamActive = value; }
+
+        /// <summary>True while the foreground program executor is running a program.</summary>
+        internal bool ProgramRunning => programExecutor?.IsRunning == true;
         internal Vector6           LivePosition       => CurrentPosition;
         internal Vector6           LiveTargetPosition => TargetPosition;
         internal bool              Homed              => _referencedMask == AllJointsReferenced;
@@ -1243,7 +1254,8 @@ namespace Controller.RobotControl
                             LatchMotionError($"Point '{Command.Name}' not found");
                             break;
                         }
-                        MoveL(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile, Command.TrackTravel);
+                        if (Command.Turn != null) MoveAndTurn(target, Command, Command.Turn);
+                        else MoveL(target, Command.Speed, Command.Accel, Command.Decel, Command.ToolOffsetVector6, Command.ApplySpeedOverride, Command.SpeedFactor, Command.Profile, Command.TrackTravel);
                     }
                     break;
 
@@ -1651,6 +1663,7 @@ namespace Controller.RobotControl
             _motionStopRequested = false;
             // A tracked move stopped by its condition keeps following the part from here.
             StopTrackedMoveInPlace();
+            StopTurn();
             linearMotionProfiler = null;
             jointMotionProfiler  = null;
             continuousProfiler   = null;
@@ -1694,7 +1707,7 @@ namespace Controller.RobotControl
 
             if (ToolOffset is not null)
             {
-                this.TargetPosition = ApplyToolOffset(TargetPosition, ToolOffset);
+                this.TargetPosition = OffsetByTool(TargetPosition, ToolOffset);
             }
             else
             {
@@ -1734,7 +1747,7 @@ namespace Controller.RobotControl
 
             if (ToolOffset is not null)
             {
-                this.TargetPosition = ApplyToolOffset(TargetPosition, ToolOffset);
+                this.TargetPosition = OffsetByTool(TargetPosition, ToolOffset);
             }
             else
             {

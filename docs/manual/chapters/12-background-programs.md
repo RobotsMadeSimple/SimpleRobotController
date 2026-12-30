@@ -39,7 +39,7 @@ Each program run has its own variables. To share values between the main program
 program, declare them **global** in both:
 
 ```srs
-global var conveyorRuns = 0
+global var $conveyorRuns = 0
 ```
 
 IO and properties are shared by nature. A background program can also show a Prompt (one at a time
@@ -50,7 +50,7 @@ per program).
 ```srs
 #!srs 1
 @program {"name": "Conveyor Watch", "isBackground": true}
-global var conveyorRuns = 0
+global var $conveyorRuns = 0
 
 repeat forever
   Wait until $stb.in1 == 0, timeout=10s

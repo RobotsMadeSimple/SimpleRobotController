@@ -31,6 +31,22 @@ const STOP_NOTES = [
   "A stop condition (`until=`) is checked every controller tick while the move runs. `untilMode=stop` ends the move where it is and continues with the next step (no error); `record` lets the move finish and stores the pose where the condition first held in `untilPos=` (a one-element Points list). `untilFlag=` gets 1 if it fired, else 0.",
 ];
 
+/** Every way to write a move's target. A Jump's own z= is its lift height, so there a position goes in parentheses. */
+export function targetForms(keyword) {
+  const jump = keyword.startsWith("Jump");
+  const rest = jump ? ", z=60" : keyword === "MoveC" ? ", via=Pick2" : "";
+  return [
+    ["Pick1", "A saved point"],
+    ["grid Tray[1, 2]", "A grid cell by row and column, counted from 0"],
+    ["grid Tray[6]", "A grid cell by its number"],
+    ["stack Bins[0]", "A stack slot, counted from 0"],
+    [jump ? "(x=250, y=40, z=20, rz=90)" : "x=250, y=40, z=120, rz=90", "A position. An axis left out stays where it is"],
+    ["$pick", "A point variable"],
+    ["$pts[$i]", "One point of a list"],
+    ["here, offset=(z=20)", "From where the robot is now"],
+  ].map(([target, text]) => ({ srs: `${keyword} ${target}${rest}`, text }));
+}
+
 export default {
   // ── Motion ──────────────────────────────────────────────────────────────
   MoveL: {
@@ -108,8 +124,8 @@ MoveC Place1, via=Via1, speed=80, tolerance=0.1`,
       "Not run in background programs.",
     ],
     errors: [["outOfReach", "A joint value is outside its soft limit (checked before the robot moves; catchable)."], ...MOTION_FATAL, ...EXPR],
-    example: `var home: list record
-SavePosition $home, source=joints
+    example: `var $home: list[record]
+$home.append(hereJoints)
 MoveJoints j1=90, j2=250, j3=120, j4=0, speed=50
 MoveJoints $home[0], j4=45, profile=scurve`,
     seeAlso: ["MoveJ", "SavePosition", "SetSpeedJ"],
@@ -151,20 +167,30 @@ end`,
     example: `CncProgram "part.dxf", safeZ=5`,
     seeAlso: ["MoveL", "ThreadMove"],
   },
+  GcodeProgram: {
+    chapter: "motion",
+    notes: [
+      "Runs G-code from a file on the robot, or typed into the step with `text=`. The [G-code manual](#gcode) lists the codes and explains zero, speed and corners.",
+      "The whole file is checked before the first move: a line that is not supported stops the step without moving. A point out of reach is found when the run gets to it.",
+      "`zero=` or `local=` says where the file's X0 Y0 Z0 is. The zero is fixed when the step starts.",
+      "`a=` says what an A in the file drives: the tool, joint 4 as an axis of its own, or an auxiliary axis (`$aux.Aux_Stepper.0`). Left out, the robot's own setting is used.",
+      "Each line of the file counts as a step in the program's progress. Run from step cannot start inside it.",
+    ],
+    errors: [["gcodeInvalid", "The file does not exist, or a line is not supported (catchable)."], REACH, ...MOTION_FATAL],
+    example: `GcodeProgram "bracket.nc", local=Fixture1`,
+    seeAlso: ["CncProgram", "MoveL", "SetLocal"],
+  },
   SavePosition: {
     chapter: "points",
     notes: [
       "Stores where the robot is (\"Here\"), expressed in the program's active local frame, so a later move under the same local lands on the same spot.",
-      "Into a Points list: `mode=replace` (the list becomes exactly this pose), `append`, `insert` or `set` (at `index=`). A list that does not exist is created.",
-      "`SavePosition point <name>` overwrites a saved point (or creates it); the change is recorded in the points history.",
-      "`source=target` stores the last commanded target instead of the measured position.",
-      "`source=joints` stores the joint values instead, as one element `{j1, j2, j3, j4}` of an Objects list — what Move to Joints and `poseOf()` read. Joint values cannot go into a saved point.",
+      "The saved point is overwritten (or created), and the change is recorded in the points history.",
+      "`source=target` stores the last commanded position instead of the measured one.",
+      "For a variable, use Set Variable with the robot's position: `$pick = here`, or `$pts.append(here)` for a list.",
     ],
-    errors: [["indexOutOfRange", "`index=` is outside the list (catchable)."], ["badListOperation", "The variable is not a Points list (fatal)."], ["pointNotFound", "A point linked by id no longer exists."]],
-    example: `var taught: list point
-SavePosition $taught, mode=append
-SavePosition point Pick1`,
-    seeAlso: ["ListOp", "MoveL"],
+    errors: [["pointNotFound", "A point linked by id no longer exists."]],
+    example: `SavePosition Pick1`,
+    seeAlso: ["SetVariable", "ListOp", "MoveL"],
   },
 
   // ── Motion settings ─────────────────────────────────────────────────────
@@ -237,7 +263,7 @@ ClearLocal`,
       "A condition is an ordinary expression; non-zero is true. Its top-level `and` / `or` become the separate condition rows the Blocks editor shows.",
     ],
     errors: EXPR,
-    example: `var count = 0
+    example: `var $count = 0
 if $count >= 12
   status "Tray full"
 elif $count > 8
@@ -254,7 +280,7 @@ end`,
       "Numbers only — test text with `if $s.contains(…)`.",
     ],
     errors: EXPR,
-    example: `var grade = 1
+    example: `var $grade = 1
 switch $grade
 case 1
   MoveL Place1
@@ -273,8 +299,8 @@ end`,
       "`while <condition>` re-checks the condition before every pass.",
     ],
     errors: EXPR,
-    example: `var vals: list number = (1, 2, 3)
-var sum = 0
+    example: `var $vals: list[number] = [1, 2, 3]
+var $sum = 0
 repeat 3 as $i
   MoveL grid Tray[$i], offset=(z=10)
 end
@@ -306,12 +332,12 @@ end`,
     notes: [
       "When a step inside the body fails with a catchable code — at any depth, including called routines — the body is abandoned; while retries are left it runs again from the top after `delay=`; then the message and code go into the catch variables and the catch steps run.",
       "An empty catch ignores the error. The program continues after the Try either way.",
-      "`only=(…)` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
+      "`only=[…]` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
       "Fatal codes (motion faults, e-stop, user stop, unknown variables, syntax errors) are never caught.",
     ],
     errors: [],
-    example: `var msg: string
-var code: string
+    example: `var $msg: string
+var $code: string
 try retry=2, delay=500ms
   Wait until $stb.in1, timeout=2s, onTimeout=error
 catch $msg, code=$code
@@ -323,7 +349,7 @@ end`,
     chapter: "errors",
     notes: ["Fails with your message and code (default `userError`). An enclosing Try that catches the code takes over; otherwise the program ends with Error.", "A code of your own is always catchable."],
     errors: [["userError", "The default code — or any identifier you give with `code=`."]],
-    example: `var count = 0
+    example: `var $count = 0
 if $count == 0
   raise "No parts found", code=noParts
 end`,
@@ -337,7 +363,7 @@ end`,
       "A routine is a boundary: Go To Label and Break / Next inside it never reach the caller.",
     ],
     errors: EXPR,
-    example: `var ok: bool = off
+    example: `var $ok: bool = off
 call PickPart(slot=3), out picked=$ok`,
     seeAlso: ["Return"],
   },
@@ -354,7 +380,7 @@ end`,
     chapter: "flow",
     notes: ["Finishes the program with Complete from any depth (loops, routines, Try), with the message as the final status text. A background program ends only itself."],
     errors: [],
-    example: `var count = 0
+    example: `var $count = 0
 exit "Done after {$count} parts"`,
     seeAlso: ["Return", "RaiseError"],
   },
@@ -402,10 +428,11 @@ MoveL Pick1`,
       "Evaluates the expression and stores it. A text variable takes a template in quotes: `$label = \"Bin {$i}\"`.",
       "Comparisons yield 1 / 0, so they can be stored in a boolean directly.",
       "Properties (`$robot.x`…), IO names and computed variables cannot be assigned.",
+      "A point variable takes `here` (the robot's position when the step runs), `lastTarget`, a saved point or another point.",
     ],
     errors: [["computedVariable", "The target is a computed variable (fatal)."], ...EXPR],
-    example: `var count = 0
-var label: string
+    example: `var $count = 0
+var $label: string
 $count = $count + 1
 $label = "Bin {$count}"`,
     seeAlso: ["ListOp"],
@@ -413,15 +440,16 @@ $label = "Bin {$count}"`,
   ListOp: {
     chapter: "data",
     notes: [
-      "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`). `$pts.append()` with no fields appends the current position.",
+      "In Blocks this is the Set Variable block with a list chosen; it starts on Append.",
+      "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`) or a whole value: `here` (the robot's position), `$pts[$i]`, `poseOf(…)`, or `hereJoints` for an Objects list.",
       "Everything is evaluated before the list changes, so a failing step leaves the list as it was. The declared list is never changed — a re-run starts from it.",
     ],
     errors: [["indexOutOfRange", "The index is outside the list (catchable)."], ["badListOperation", "The step does not fit the list: fields on a Number list, a value for a Points list, an incompatible copy (fatal)."], ...EXPR],
-    example: `var vals: list number
-var pts: list point
+    example: `var $vals: list[number]
+var $pts: list[point]
 $vals.append(5)
 $vals.sort(by=value, desc)
-$pts.append(x=$robot.x, y=$robot.y, z=50)
+$pts.append(here)
 $pts[0].z = 30`,
     seeAlso: ["SetVariable", "SavePosition", "Loop"],
   },
@@ -429,7 +457,7 @@ $pts[0].z = 30`,
     chapter: "data",
     notes: ["A stopwatch variable holds elapsed milliseconds while it runs; `stop` freezes it, `reset` sets it to 0."],
     errors: [],
-    example: `var lap: stopwatch
+    example: `var $lap: stopwatch
 stopwatch start $lap
 MoveL Pick1
 stopwatch stop $lap
@@ -444,7 +472,7 @@ status "Move took {$lap} ms"`,
       "A condition that holds on the tick the timeout falls due counts as met.",
     ],
     errors: [["waitTimeout", "Condition wait timed out with `onTimeout=error` (catchable)."], ...EXPR],
-    example: `var late: bool = off
+    example: `var $late: bool = off
 Wait 250ms
 Wait until $stb.in1 == 1, timeout=5s, timedOut=$late`,
     seeAlso: ["Try", "SetOutput"],
@@ -461,40 +489,49 @@ Wait until $stb.in1 == 1, timeout=5s, timedOut=$late`,
     errors: EXPR,
     example: `SetOutput stb 1 on
 SetOutput relay 2 on, pulse=250ms, blocking=on
-SetOutput io Arduino_Nano 7 toggle`,
+SetOutput $io.Arduino_Nano.Output_1 toggle`,
     seeAlso: ["Wait"],
   },
   Tare: {
     chapter: "io",
     notes: ["Zeroes a load cell: its current raw reading becomes the tare offset."],
     errors: [],
-    example: `Tare device=Arduino_Nano, pin=2`,
+    example: `Tare $io.Arduino_Nano.Load_Cell`,
     seeAlso: ["ReadLoadCell"],
   },
   ReadLoadCell: {
     chapter: "io",
     notes: ["Reads the calibrated weight into a variable in the chosen unit (grams by default). In expressions a load cell can also be read live as `$io.<device>.<pin name>` (grams)."],
     errors: [],
-    example: `var grams = 0
-ReadLoadCell $grams, device=Arduino_Nano, pin=2, unit=g`,
+    example: `var $grams = 0
+ReadLoadCell $grams, $io.Arduino_Nano.Load_Cell, unit=g`,
     seeAlso: ["Tare", "StartRecording"],
   },
   StartRecording: {
     chapter: "io",
-    notes: ["Starts capturing a load cell. The samples arrive in the list when Stop Recording runs, as records `{t, v, r}`. The recording also shows in the app's Recordings browser."],
-    errors: [],
-    example: `var rec: list record
-StartRecording $rec, device=Arduino_Nano, pin=2
-MoveL Pick1, offset=(z=-5)
-StopRecording device=Arduino_Nano, pin=2`,
+    notes: [
+      "The value is read once at the start and then every `every=` milliseconds (100 when left out), while the program goes on with its next steps. It can be a variable, an input, a property or any expression.",
+      "Samples are added at the end of the list, so clear it first to start afresh: `$samples.clear()`. The program can read them while it records.",
+      "What is added depends on the list. `list[record]`: `{t, v}`, `t` the milliseconds since the start and `v` the value. `list[number]` and `list[bool]`: the value. `list[point]`: a position, with `value=here` or another whole position.",
+      "It ends with Stop Recording, when the program ends, or at 100,000 samples. Nothing is added while the program is paused. The time between samples can be about 10 ms off; `t` is the real time.",
+      "A sensor is a value like any other: `value=$io.Arduino_Nano.Load_Cell` records a load cell in grams, `value=$aux.Aux_Stepper.0.position` an axis.",
+    ],
+    errors: [["badListOperation", "The value does not fit the list, for example a number for a Points list."], ...EXPR],
+    example: `var $samples: list[record]
+StartRecording $samples, value=$robot.z, every=50ms
+MoveL Pick1, speed=20
+StopRecording $samples`,
     seeAlso: ["StopRecording", "ExportData"],
   },
   StopRecording: {
     chapter: "io",
     notes: ["Stops the recording this program started on that load cell and fills its list variable."],
     errors: [],
-    example: `StopRecording device=Arduino_Nano, pin=2`,
-    seeAlso: ["StartRecording"],
+    example: `var $samples: list[number]
+StartRecording $samples, value=$stb.in1
+Wait 2s
+StopRecording $samples`,
+    seeAlso: ["StartRecording", "ExportData"],
   },
   ExportData: {
     chapter: "comms",
@@ -503,8 +540,8 @@ StopRecording device=Arduino_Nano, pin=2`,
       "The path is a template (`{$time_ms}` etc.); a relative path is relative to the controller's folder. Missing folders are created.",
     ],
     errors: [],
-    example: `var grams = 0
-var rec: list record
+    example: `var $grams = 0
+var $rec: list[record]
 ExportData csv "logs/run-{$time_ms}.csv"
   "weight" = $grams
   "series" = list $rec
@@ -519,31 +556,31 @@ end`,
       "Takes a stop condition only when it waits.",
     ],
     errors: EXPR,
-    example: `AuxMove device=Aux_Stepper, axis=0, unit=mm, distance=25, velocity=20
-AuxMove device=Aux_Stepper, axis=0, steps=-400, until=$stb.in2`,
+    example: `AuxMove $aux.Aux_Stepper.0, unit=mm, distance=25, velocity=20
+AuxMove $aux.Aux_Stepper.0, steps=-400, until=$stb.in2`,
     seeAlso: ["AuxStop", "AuxContinuous", "GripperAction"],
   },
   AuxContinuous: {
     chapter: "io",
     notes: ["Runs an aux axis at a constant velocity (sign = direction) until an Aux Stop."],
     errors: [],
-    example: `AuxContinuous device=Aux_Stepper, axis=2, velocity=-10
+    example: `AuxContinuous $aux.Aux_Stepper.2, velocity=-10
 Wait until $stb.in3
-AuxStop device=Aux_Stepper, axis=2`,
+AuxStop $aux.Aux_Stepper.2`,
     seeAlso: ["AuxStop"],
   },
   AuxStop: {
     chapter: "io",
     notes: ["Stops an aux axis with a ramp (`decel=`), or at once with `immediate=on`."],
     errors: [],
-    example: `AuxStop device=Aux_Stepper, axis=2, immediate=on`,
+    example: `AuxStop $aux.Aux_Stepper.2, immediate=on`,
     seeAlso: ["AuxContinuous", "AuxMove"],
   },
   AuxEnable: {
     chapter: "io",
     notes: ["Enables or disables the motor drivers of an aux card. A disabled motor can be turned by hand."],
     errors: [],
-    example: `AuxEnable on, device=Aux_Stepper, axis=0`,
+    example: `AuxEnable on, $aux.Aux_Stepper.0`,
     seeAlso: ["AuxMove"],
   },
   GripperAction: {
@@ -562,16 +599,16 @@ GripperAction to 25`,
     chapter: "io",
     notes: ["Runs a conveyor-role aux axis forward or in reverse, or stops it."],
     errors: [],
-    example: `ConveyorAction forward, device=Aux_Stepper, axis=2
+    example: `ConveyorAction forward, $aux.Aux_Stepper.2
 Wait until $stb.in1
-ConveyorAction stop, device=Aux_Stepper, axis=2`,
+ConveyorAction stop, $aux.Aux_Stepper.2`,
     seeAlso: ["RotaryIndex", "AuxContinuous"],
   },
   RotaryIndex: {
     chapter: "io",
     notes: ["Turns a rotary-role aux axis by `count` positions in the given direction (+1 or −1)."],
     errors: [],
-    example: `RotaryIndex +1, count=3, device=Aux_Stepper, axis=3`,
+    example: `RotaryIndex +1, count=3, $aux.Aux_Stepper.3`,
     seeAlso: ["ConveyorAction", "SiloAction"],
   },
   SiloAction: {
@@ -579,7 +616,7 @@ ConveyorAction stop, device=Aux_Stepper, axis=2`,
     notes: [
       "Drives a silo-role aux axis: a tube of identical flat parts on a platform the axis lifts. The robot always picks the top part at the rim.",
       "`home` drives the platform down past its full travel into the bottom stop, then zeroes the axis. `present` lifts the top part level with the rim and counts it as taken. `refill` sets the count to the capacity and homes. `setcount, count=…` sets the count without moving.",
-      "Read the state with `$aux.<device>.<axis>.siloCount` and `$aux.<device>.<axis>.siloHomed`. Any other move or zero of the axis clears the homed flag.",
+      "Read the state with `$aux.Aux_Stepper.1.siloCount` and `$aux.Aux_Stepper.1.siloHomed`. Any other move or zero of the axis clears the homed flag.",
     ],
     errors: [
       ["siloNotHomed", "Present on a silo that has not been homed since it last moved or reconnected (catchable)."],
@@ -587,9 +624,9 @@ ConveyorAction stop, device=Aux_Stepper, axis=2`,
       ["siloConfig", "The axis is not a silo with a linear unit, a capacity and a part height (fatal)."],
       ...EXPR,
     ],
-    example: `SiloAction home, device=Aux_Stepper, axis=1
-SiloAction present, device=Aux_Stepper, axis=1
-SiloAction setcount, count=12, device=Aux_Stepper, axis=1`,
+    example: `SiloAction home, $aux.Aux_Stepper.1
+SiloAction present, $aux.Aux_Stepper.1
+SiloAction setcount, count=12, $aux.Aux_Stepper.1`,
     seeAlso: ["AuxMove", "RotaryIndex"],
   },
 
@@ -602,9 +639,9 @@ SiloAction setcount, count=12, device=Aux_Stepper, axis=1`,
       "`pass=$v` gets 1 when every tool that counts toward the pass passed. Variables named in rows are created if not declared.",
     ],
     errors: [["visionTimeout", "No fresh result in time (default 30 s) (catchable)."], ["visionFailed", "The vision processor is lost, or the robot frame is not available (catchable)."]],
-    example: `var ok: bool = off
-var edgeAngle = 0
-var cells: list record
+    example: `var $ok: bool = off
+var $edgeAngle = 0
+var $cells: list[record]
 RunVision Detect_Parts, frame=normalized, pass=$ok
   Top_edge.angle -> $edgeAngle
   Slots.cells -> $cells
@@ -615,7 +652,7 @@ end`,
     chapter: "vision",
     notes: ["Stores the current camera frame (JPEG) in an image variable — to send over HTTP, hand to a plugin, export or show on a display page."],
     errors: [["visionFailed", "The camera has no frame (catchable)."]],
-    example: `var photo: image
+    example: `var $photo: image
 CaptureImage $photo, camera=Top_Camera`,
     seeAlso: ["SaveImage", "HttpRequest"],
   },
@@ -659,8 +696,8 @@ WaitForBackground Conveyor_Watch`,
       "An empty or non-JSON reply is not a failure. With `wait=off` the request never fails.",
     ],
     errors: [["httpFailed", "Network error or a non-2xx status (catchable)."], ["httpTimeout", "No reply in time (catchable)."]],
-    example: `var count = 0
-var reply = 0
+    example: `var $count = 0
+var $reply = 0
 HttpRequest "http://192.168.4.10:8080/report", wait=on, timeout=5s
   send "count" = $count
   receive "next" -> $reply
@@ -671,7 +708,7 @@ end`,
     chapter: "comms",
     notes: ["Waits for another machine to POST JSON to `/webhook/<name>` on the controller, then copies `receive` keys into variables."],
     errors: [["receiveTimeout", "Nothing arrived in time (catchable)."]],
-    example: `var x = 0
+    example: `var $x = 0
 HttpReceive "orders", timeout=60s
   receive "x" -> $x
 end`,
@@ -681,7 +718,7 @@ end`,
     chapter: "comms",
     notes: ["Publishes a message to the monitor and the run log: `status \"…\"`, `status warning \"…\"`, `status error \"…\"`. The text is a template. An error status does not stop the program."],
     errors: [],
-    example: `var count = 0
+    example: `var $count = 0
 status "Placed {$count} parts"
 status warning "Tray almost full"`,
     seeAlso: ["Prompt", "RaiseError"],
@@ -694,9 +731,9 @@ status warning "Tray almost full"`,
       "The dialog appears in the app on any screen. A Stop keeps it on screen but refuses answers; Continue shows it again.",
     ],
     errors: [["promptTimeout", "Timed out with no timeout button (catchable)."]],
-    example: `var choice = 0
-var qty = 0
-prompt "Load the tray, then continue", title="Setup", buttons=("Continue", "Skip"), result=$choice
+    example: `var $choice = 0
+var $qty = 0
+prompt "Load the tray, then continue", title="Setup", buttons=["Continue", "Skip"], result=$choice
 prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty`,
     seeAlso: ["StatusUpdate", "PauseProgram"],
   },
@@ -709,7 +746,7 @@ prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty`,
       "The program waits (without blocking anything else) until the plugin answers. Background programs can run plugin steps.",
     ],
     errors: [["pluginNotRunning", "The plugin is not running (catchable)."], ["pluginFailed", "The plugin answered with an error (catchable)."], ["pluginTimeout", "No answer in time (catchable)."]],
-    example: `var w = 0
+    example: `var $w = 0
 plugin scale.weigh, timeout=5s
   samples = 5
   unit = "g"

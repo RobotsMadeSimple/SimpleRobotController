@@ -30,6 +30,8 @@ namespace Controller.RobotControl.Language;
 /// <item>Old-editor leftovers: <c>outputNumber</c>/<c>outputValue</c> on a step that is not a
 /// SetOutput, <c>waitMs</c> on one that is not a Wait, <c>loopCount</c> on one that is not a Loop
 /// are dropped (the old builder stamped them on every step; only their own type reads them).</item>
+/// <item>SavePosition states its destination and mode, and keeps only the fields that destination
+/// uses.</item>
 /// </list>
 /// </summary>
 internal static class ProgramNormalizer
@@ -80,8 +82,14 @@ internal static class ProgramNormalizer
         s.MoveStopCondition  = NormalizeCondition(s.MoveStopCondition, stringVars);
         foreach (var b in s.ElseIfBranches ?? []) if (b != null) b.Condition = NormalizeCondition(b.Condition, stringVars) ?? new();
 
+        // 11. saving the position
+        if (s.Type == StepType.SavePosition) NormalizeSavePosition(s);
+
         // 5. reference names
         (s.PointId, s.PointName)       = Ref(names, SrsRefKind.Point, s.PointId, s.PointName);
+        // A point variable set from a saved point: its expression is that point's current name.
+        if (s.Type == StepType.SetVariable && !string.IsNullOrEmpty(s.PointId) && !string.IsNullOrEmpty(s.PointName))
+            s.VariableExpr = s.PointName;
         (s.ViaPointId, s.ViaPointName) = Ref(names, SrsRefKind.Point, s.ViaPointId, s.ViaPointName);
         (s.ToolId, s.ToolName)         = Ref(names, SrsRefKind.Tool, s.ToolId, s.ToolName);
         (s.LocalId, s.LocalName)       = Ref(names, SrsRefKind.Local, s.LocalId, s.LocalName);
@@ -127,6 +135,24 @@ internal static class ProgramNormalizer
             case StepType.SetOutput:   s.OutputCard ??= "stb"; break;
             case StepType.Note:        if (s.NoteStyle == "note") s.NoteStyle = null; break;
         }
+    }
+
+    private static void NormalizeSavePosition(ProgramStep s)
+    {
+        if (s.SavePositionSource is "actual" or "") s.SavePositionSource = null;
+        if (s.SavePositionTo is null or "" or "variable") s.SavePositionTo = string.IsNullOrEmpty(s.VariableName) ? "point" : "variable";
+        bool list = false;
+        if (s.SavePositionTo == "point") { s.VariableName = null; s.SavePositionMode = null; }
+        else if (s.SavePositionTo == "variable")
+        {
+            s.PointId = s.PointName = null;
+            if (string.IsNullOrEmpty(s.SavePositionMode)) s.SavePositionMode = "replace";
+            list = s.SavePositionMode is not ("replace" or "append");
+        }
+        else return;
+        bool expr = s.Expressions?.ContainsKey("savePositionIndex") == true;
+        if (list) { if (!expr) s.SavePositionIndex ??= 0; }
+        else { s.SavePositionIndex = null; if (expr) s.Expressions!.Remove("savePositionIndex"); }
     }
 
     private static (string? Id, string? Name) Ref(NameResolver names, SrsRefKind kind, string? id, string? name)
@@ -285,6 +311,13 @@ internal static class ProgramNormalizer
         if (v.IsString == false) v.IsString = null;
         if (v.IsImage == false) v.IsImage = null;
         if (v.IsComputed == false) v.IsComputed = null;
+        if (v.IsPoint == false) v.IsPoint = null;
+        if (v.IsPoint == true)
+        {
+            // One pose: a missing one is all zeros, and anything past the first is not part of it.
+            v.Items = [v.ToListVar()!.Items[0]];
+            v.ElementType = ListElementType.Point;
+        }
 
         if (v.Items == null)
         {

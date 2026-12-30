@@ -46,6 +46,7 @@ internal sealed class CommandDispatcher
         new StackCommands(robot).Register(d);
         var built = new BuiltProgramCommands(robot, programs, executor, background);
         built.Register(d);
+        new GcodeCommands(robot, executor).Register(d);
         new RevisionCommands(robot).Register(d);
         new ProgramCycleCommands(robot, programs, executor).Register(d);
         new IoCommands(robot).Register(d);

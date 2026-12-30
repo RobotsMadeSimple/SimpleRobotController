@@ -153,7 +153,15 @@ internal sealed class SrsSource
             int ce = contentEnd;
             while (ce > segStart && (Text[ce - 1] == ' ' || Text[ce - 1] == '\t')) ce--;
             if (sb.Length > 0) { sb.Append(' '); map.Add(segStart); }
-            for (int i = segStart; i < ce; i++) { sb.Append(Text[i]); map.Add(i); }
+            // × ÷ − are read as * / -, except inside a string.
+            bool quoted = false;
+            for (int i = segStart; i < ce; i++)
+            {
+                char c = Text[i];
+                sb.Append(quoted ? c : ExpressionEvaluator.PlainOperator(c)); map.Add(i);
+                if (quoted && c == '\\' && i + 1 < ce) { i++; sb.Append(Text[i]); map.Add(i); }
+                else if (c == '"') quoted = !quoted;
+            }
             line.EndLine = ln;
             int endAbs = ce;
 
@@ -427,7 +435,7 @@ internal static class SrsText
     /// <summary>Words that are never printed bare as a name (they mean something in a value slot).</summary>
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
-        "on", "off", "true", "false", "here", "grid", "stack", "point", "and", "or", "not", "forever",
+        "on", "off", "true", "false", "here", "lastTarget", "hereJoints", "grid", "stack", "point", "and", "or", "not", "forever",
         "as", "in", "out", "to", "toggle", "list", "image", "send", "receive", "end", "_",
     };
 

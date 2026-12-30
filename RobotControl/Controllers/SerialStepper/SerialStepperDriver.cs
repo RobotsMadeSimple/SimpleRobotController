@@ -9,7 +9,7 @@ using Controller.RobotControl.Serial;
 namespace Controller.RobotControl.Controllers.SerialStepper;
 
 /// <summary>
-/// Motion driver for an Arduino-class step board (Anet V1.5, Uno + CNC Shield) running
+/// Motion driver for an Arduino-class step board (Uno + CNC Shield) running
 /// SimpleArduino's <c>StepStreamDriver</c> firmware (1.1+). All planning stays here: every
 /// <see cref="StreamPeriodMs"/> the absolute step target of each motor is sampled and streamed as
 /// <c>T:us,p0,p1,p2,p3</c>, where <c>us</c> is the real time since the previous sample. The board
@@ -49,7 +49,7 @@ public sealed class SerialStepperDriver : SerialLineDevice, IMotionDriver
 
     public string Kind => MotionDrivers.SerialStepper;
 
-    /// <summary>Board variant from the firmware handshake ("uno" = Uno + CNC Shield, "anet"), kept
+    /// <summary>Board variant from the firmware handshake ("uno" = Uno + CNC Shield), kept
     /// after an unplug so the app keeps labelling its pins; null until a board has been seen.</summary>
     public string? Board { get; private set; }
 

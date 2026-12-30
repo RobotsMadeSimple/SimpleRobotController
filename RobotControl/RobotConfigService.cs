@@ -10,7 +10,7 @@ namespace Controller.RobotControl
         public string RobotType { get; set; } = "ASTRO";
 
         /// <summary>Motor driver board: "STB4100" (default) or "SerialStepper" (an Arduino-class
-        /// board — Anet V1.5, Uno + CNC Shield — running SimpleArduino's StepStreamDriver).
+        /// board — Uno + CNC Shield — running SimpleArduino's StepStreamDriver).
         /// Read when the controller starts; a change needs a controller restart.</summary>
         [JsonPropertyName("motionDriver")]
         public string MotionDriver { get; set; } = "STB4100";
@@ -153,6 +153,9 @@ namespace Controller.RobotControl
         [JsonPropertyName("astroJoint1GearRatio")] public double AstroJoint1GearRatio { get; set; } = 120.0 / 30.0;
         /// <summary>J4 EOAT rotation gear ratio (motor turns per joint turn).</summary>
         [JsonPropertyName("astroJoint4GearRatio")] public double AstroJoint4GearRatio { get; set; } = 10.0;
+        /// <summary>Joint 4 (RZ on a CNC) drives something other than the tool, such as a turntable. RZ is then
+        /// joint 4's own angle: it no longer follows the base, and the tool stays square to the arm.</summary>
+        [JsonPropertyName("joint4Separate")] public bool Joint4Separate { get; set; } = false;
         /// <summary>CoreXY belt pulley pitch diameter (mm). Linear travel per motor rev = π·PCD.</summary>
         [JsonPropertyName("astroCoreXyPulleyPcdMm")] public double AstroCoreXyPulleyPcdMm { get; set; } = 19.099;
 
@@ -236,6 +239,34 @@ namespace Controller.RobotControl
         [JsonPropertyName("cncZHomingDirection")]
         public int CncZHomingDirection { get; set; } = 1;
 
+        // ── G-code ────────────────────────────────────────────────────────────────
+        // Settings for running G-code (files, the GcodeProgram step, and the TCP/WS streams).
+
+        /// <summary>Where M3/M4/M5 spindle/laser on-off is routed: "none", "stb", or "relay".</summary>
+        [JsonPropertyName("gcodeSpindleOutputType")] public string GcodeSpindleOutputType { get; set; } = "none";
+        /// <summary>Output pin/number for the spindle/laser (1-based).</summary>
+        [JsonPropertyName("gcodeSpindleOutputPin")]  public int    GcodeSpindleOutputPin  { get; set; } = 1;
+        /// <summary>Where M7/M8/M9 (coolant, or a torch or pump wired in its place) is routed: "none", "stb", or "relay".</summary>
+        [JsonPropertyName("gcodeCoolantOutputType")] public string GcodeCoolantOutputType { get; set; } = "none";
+        /// <summary>Output pin/number for M7/M8/M9 (1-based).</summary>
+        [JsonPropertyName("gcodeCoolantOutputPin")]  public int    GcodeCoolantOutputPin  { get; set; } = 1;
+        /// <summary>The auxiliary axis an A or C word drives, unless the program says otherwise; "" = the robot (RZ).</summary>
+        [JsonPropertyName("gcodeAxisDeviceId")] public string GcodeAxisDeviceId { get; set; } = "";
+        [JsonPropertyName("gcodeAxisIndex")]    public int    GcodeAxisIndex    { get; set; } = 0;
+        /// <summary>Fastest an auxiliary axis may go for A (deg/s, or mm/s on a linear one), and its ramp (per s²).</summary>
+        [JsonPropertyName("gcodeAxisMaxSpeed")] public double GcodeAxisMaxSpeed { get; set; } = 90;
+        [JsonPropertyName("gcodeAxisAccel")]    public double GcodeAxisAccel    { get; set; } = 360;
+        /// <summary>Speed used for G0 rapids (mm/s). G1 feeds come from the F word.</summary>
+        [JsonPropertyName("gcodeRapidSpeed")]        public double GcodeRapidSpeed        { get; set; } = 100.0;
+        /// <summary>Feed used when a G1 has no F word yet (mm/s).</summary>
+        [JsonPropertyName("gcodeDefaultFeed")]       public double GcodeDefaultFeed       { get; set; } = 50.0;
+        /// <summary>Max chord error (mm) when flattening G2/G3 arcs into segments.</summary>
+        [JsonPropertyName("gcodeArcToleranceMm")]    public double GcodeArcToleranceMm    { get; set; } = 0.1;
+        /// <summary>TCP port for the GRBL-style G-code stream. Requires a restart to change.</summary>
+        [JsonPropertyName("gcodeStreamTcpPort")]     public int    GcodeStreamTcpPort     { get; set; } = 8500;
+        /// <summary>Enable the raw-TCP G-code stream listener. Requires a restart to change.</summary>
+        [JsonPropertyName("gcodeStreamTcpEnabled")]  public bool   GcodeStreamTcpEnabled  { get; set; } = false;
+
         // ── Joint soft limits ───────────────────────────────────────────────────
         // Applied to the joint-space target vector: joint1 = X component
         // (ASTRO J1 base rotation °, CNC X mm), joint2 = Y (ASTRO radial reach mm,
@@ -258,6 +289,20 @@ namespace Controller.RobotControl
         [JsonPropertyName("joint3Max")] public double? Joint3Max { get; set; }
         [JsonPropertyName("joint4Min")] public double? Joint4Min { get; set; }
         [JsonPropertyName("joint4Max")] public double? Joint4Max { get; set; }
+
+        // ── G-code helpers ──────────────────────────────────────────────────────
+
+        /// <summary>The interpreter tuning (rapid/feed/arc tolerance) from this config.</summary>
+        public Gcode.GcodeOptions GcodeOptions() => new()
+        {
+            RapidSpeedMmPerSec  = GcodeRapidSpeed,
+            DefaultFeedMmPerSec = GcodeDefaultFeed,
+            ArcToleranceMm      = GcodeArcToleranceMm,
+        };
+
+        /// <summary>The outputs G-code switches, from this config.</summary>
+        public Gcode.GcodeOutputs GcodeOutputs() =>
+            new(new(GcodeSpindleOutputType, GcodeSpindleOutputPin), new(GcodeCoolantOutputType, GcodeCoolantOutputPin));
 
         // ── Hardwired e-stop sense input (docs/estop.md) ──────────────────────
         /// <summary>Where the e-stop input is read and its polarity. Off by default. Read/written by

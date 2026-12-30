@@ -132,6 +132,42 @@ package format is schemaless beyond the checks in §4); only the viewer interpre
 Static geometry in the base frame, placed by the optional `transform` (§3.2). `collision` is stored
 for later collision checks.
 
+**Shapes.** Besides `box` and `cylinder` (§3.1), tools, fixtures and parts may use `sphere
+{center [x,y,z], radius}`, a `cylinder` with `radius2` (its radius at the upper z: a cone), and
+`wall` on a box or cylinder (a tube along Z, open at both ends). Any of them may carry a
+`transform`, applied about the item's origin.
+
+### 3.4 Rotary tables, and parts that turn
+
+`parts` is a second list like `fixtures`, for workpieces. A moving part may follow an axis without
+limits, and carry other items:
+
+```jsonc
+"fixtures": [ {
+  "id": "rotary-table", "name": "Rotary table", "transform": { "x": 0, "y": -360, "z": 0 },
+  "model": { "type": "turntable", "d": 160, "z": 60 },      // the sizes shapes were built from
+  "shapes": [ /* the base */ ],
+  "moving": [ {
+    "shapes": [ /* the top */ ],
+    "rotate": { "axis": [0,0,1], "degrees": 1 },
+    "drive": { "field": "auxAxes.AUX_STEPPER_001:3", "scale": 1 },  // angle = value × scale; −1 = the other way
+    "mount": [0, 0, 60]                                      // where the origin of what sits on it goes
+  } ]
+} ],
+"parts": [ { "id": "tube", "on": "rotary-table", "transform": { "x": 0, "y": 0, "z": 0 }, "shapes": [ /* … */ ] } ]
+```
+
+- `auxAxes` in GetStatus is keyed `<device id>:<axis>`: degrees for a Rotary axis (forwards is
+  positive, whatever its wiring), mm for a Linear one, else steps.
+- `separateJoint4Angle` is joint 4's angle while it is an axis of its own (the app adds it).
+- `on` names the fixture an item sits on. Its `transform` is then measured from the `mount`.
+- While a G-code path is played back, a table on the axis that A drives follows the path.
+- `model` is for the scene editor, which rebuilds `shapes` and `moving` from it (the app's
+  `sceneModels.ts`). A viewer ignores it.
+
+A tool's `model.model` `{ "type": "torch", "angle": 45, "length": 90 }` is the same idea for the
+welding torch the tool editor makes.
+
 ## 4. Controller
 
 Packages live in `<data>/cells/<id>/`. HTTP (CORS open, like `/dxf`; `OPTIONS` preflight answered):

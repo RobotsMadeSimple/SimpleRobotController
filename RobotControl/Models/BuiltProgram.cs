@@ -50,6 +50,12 @@ public class BuiltProgram
     public JsonElement? DisplayPageLayout { get; set; }
     [JsonPropertyName("lastUpdatedUnixMs")]
     public long LastUpdatedUnixMs { get; set; }
+    /// <summary>The controller version that last saved the program. Null: saved before this was kept.</summary>
+    [JsonPropertyName("controllerVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ControllerVersion { get; set; }
+    /// <summary>The format its steps are stored in (<see cref="Programs.ProgramUpgrader"/>).</summary>
+    [JsonPropertyName("formatVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int FormatVersion { get; set; }
     /// <summary>Routines are hidden from the program list and can only be called from a program step.</summary>
     [JsonPropertyName("isRoutine")]
     public bool IsRoutine { get; set; } = false;
@@ -161,6 +167,8 @@ public class ProgramRevisionInfo
     [JsonPropertyName("savedUnixMs")]   public long    SavedUnixMs   { get; set; }
     [JsonPropertyName("stepCount")]     public int     StepCount     { get; set; }
     [JsonPropertyName("variableCount")] public int     VariableCount { get; set; }
+    /// <summary>The controller version that saved it, when known.</summary>
+    [JsonPropertyName("controllerVersion")] public string? ControllerVersion { get; set; }
     [JsonPropertyName("note")]          public string? Note          { get; set; }
 }
 

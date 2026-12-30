@@ -41,6 +41,8 @@ public class ExpressionLanguageTests
     [InlineData("- -5", 5)]
     [InlineData("+5", 5)]
     [InlineData("1e3 + 1", 1001)]
+    [InlineData("10×3", 30)]            // as phone keyboards type them
+    [InlineData("10 ÷ 4 − 1", 1.5)]
     public void ArithmeticOperators(string expr, double expected) => Assert.Equal(expected, Eval(expr), 9);
 
     [Theory]

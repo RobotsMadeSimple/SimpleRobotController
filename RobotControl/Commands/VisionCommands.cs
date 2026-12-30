@@ -29,7 +29,12 @@ internal sealed class VisionCommands
     private object? GetVisionPrograms(CommandMessage msg)
     {
         var programs = _robot.VisionRepo.GetAll();
-        var json = JsonSerializer.Serialize(programs, CommandJson.CamelCase);
+        // summary: just what a list needs. Programs carry their taught images, often megabytes.
+        bool summary = msg.Params is { ValueKind: JsonValueKind.Object } ps
+                       && ps.TryGetProperty("summary", out var v) && v.ValueKind == JsonValueKind.True;
+        var json = summary
+            ? JsonSerializer.Serialize(programs.Select(p => new { p.Id, p.Name, p.Description, p.LastUpdatedUnixMs }), CommandJson.CamelCase)
+            : JsonSerializer.Serialize(programs, CommandJson.CamelCase);
         return new { programs = json, runningIds = _robot.VisionManager.GetRunningIds() };
     }
 

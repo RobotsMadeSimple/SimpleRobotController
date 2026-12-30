@@ -21,7 +21,7 @@ Expressions are evaluated when the step runs, so they always use the current val
 | Variables | `$count`, `$pts[$i].x`, `$vals[0]`, `$list.length` |
 | IO | `$stb.in1` `$stb.out2` `$relay.3` `$io.Arduino_Nano.Input_1` |
 | Properties | `$robot.z` `$program.runCount` `$time.hour` |
-| Arithmetic | `+ - * / % ^` — `%` is the remainder, `^` is power; `/` and `%` by zero give 0 |
+| Arithmetic | `+ - * / % ^` — `%` is the remainder, `^` is power; `/` and `%` by zero give 0. `×` and `÷` work too |
 | Comparison | `== != < <= > >=` — yield 1 or 0 |
 | Logic | `and or not` (also `&& \|\| !`) |
 | Conditional | `cond ? a : b`, or `if(cond, a, b)` |
@@ -96,12 +96,12 @@ Position with `source=joints` makes one) or a `jointsOf(…)`. The optional **to
 are names in quotes: `""` means the active one, `"none"` none.
 
 ```srs
-var home: list record
+var $home: list[record]
 if reachable($pts[$i])
   MoveL $pts[$i]
 end
 $j2 = jointsOf("Pick", "Gripper").j2
-SavePosition $home, source=joints
+$home.append(hereJoints)
 $z = poseOf($home[0]).z
 ```
 

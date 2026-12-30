@@ -18,7 +18,9 @@ public enum StepType { MoveL, MoveJ, JumpL, JumpJ, SetOutput, Wait, Loop, Status
     // Silo-role aux axis (docs/aux-silo.md).
     SiloAction,
     // Generic serial device — send a named/raw command, optionally wait for a reply (serial-device contract §4).
-    SerialCommand }
+    SerialCommand,
+    // G-code file or inline text (docs/gcode.md).
+    GcodeProgram }
 
 /// <summary>6-DOF value stored in a Points-type program variable or written by RunVision.</summary>
 public class Vector6Val
@@ -157,6 +159,7 @@ public class ProgramStep
     /// before ids existed — those fall back to PointName.
     /// </summary>
     [JsonPropertyName("pointId")]
+    // Set Variable on a point variable uses it too: the saved point it copies (variableExpr = its name).
     public string? PointId { get; set; }
     [JsonPropertyName("speed")]
     public double? Speed { get; set; }
@@ -465,6 +468,27 @@ public class ProgramStep
     [JsonPropertyName("cncProgramSteps")] public List<ProgramStep>? CncProgramSteps { get; set; }
     [JsonPropertyName("cncSpec")]       public CncSpec?          CncSpec       { get; set; }
 
+    // GcodeProgram — runs G-code expanded to moves at runtime. GcodeFile names a stored file
+    // (uploaded via /gcode); GcodeText is inline G-code. GcodeFile wins when both are set.
+    [JsonPropertyName("gcodeFile")] public string? GcodeFile { get; set; }
+    [JsonPropertyName("gcodeText")] public string? GcodeText { get; set; }
+    // Where the file's X0 Y0 Z0 is: "active" (default: the active local, else the robot's zero),
+    // "robot", "local" (LocalId / LocalName) or "current" (where the tool is when the step starts).
+    [JsonPropertyName("gcodeZero")] public string? GcodeZero { get; set; }
+    // What the file's A drives: "default" (the robot's setting), "tool", "joint4" (joint 4 is an axis
+    // of its own while the step runs) or "aux" (the auxiliary axis AuxDeviceId / AuxAxisIndex).
+    [JsonPropertyName("gcodeAxis")] public string? GcodeAxis { get; set; }
+
+    // Set only on the steps a GcodeProgram expands to while it runs; never saved or sent.
+    /// <summary>A move's final target in robot coordinates; nothing else is applied to it.</summary>
+    internal Vector6? WorldTarget;
+    /// <summary>A G-code move that also drives an auxiliary axis.</summary>
+    internal Gcode.AxisTurn? GcodeTurn;
+    /// <summary>Replaces the generated step description.</summary>
+    internal string? Caption;
+    internal int  GcodeLine;
+    internal bool GcodeRapid, GcodeOutput, GcodePositionKnown;
+
     // JsonExchange — POST a JSON body to a URL; optionally load numeric values from the response
     [JsonPropertyName("jsonUrl")]             public string?                   JsonUrl             { get; set; }
     [JsonPropertyName("jsonWaitForResponse")] public bool?                     JsonWaitForResponse { get; set; }
@@ -476,6 +500,10 @@ public class ProgramStep
     // StartRecording — captures a load cell (loadCellDeviceId/loadCellPin above) into this list variable
     // (filled on StopRecording as a Record list of {t,v,r}). StopRecording reuses the load-cell fields.
     [JsonPropertyName("recordVariableName")] public string? RecordVariableName { get; set; }
+    // … or a value: recordValueExpr is added to the list every recordIntervalMs (expressions["recordIntervalMs"]
+    // wins; default 100) until StopRecording. StopRecording's recordVariableName: which one (none = all).
+    [JsonPropertyName("recordValueExpr")]  public string? RecordValueExpr  { get; set; }
+    [JsonPropertyName("recordIntervalMs")] public int?    RecordIntervalMs { get; set; }
 
     // ExportData — write one or more variables to a file. exportColumns reuses the HttpRequest outbound
     // row shape (key + expr/listVar/imageVar). exportPath supports $variable / $time_ms interpolation.

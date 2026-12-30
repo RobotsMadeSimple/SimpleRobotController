@@ -17,9 +17,9 @@ status error "Vision failed: {$msg}"      # shown as an error — the program ca
 input, and waits for the answer. The dialog appears in the app on whatever screen the operator is on.
 
 ```srs
-var choice = 0
-var qty = 0
-prompt "Load the tray, then press Continue.", title="Setup", buttons=("Continue", "Skip"), result=$choice
+var $choice = 0
+var $qty = 0
+prompt "Load the tray, then press Continue.", title="Setup", buttons=["Continue", "Skip"], result=$choice
 if $choice == 1
   exit "Skipped by operator"
 end
@@ -32,7 +32,7 @@ prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty
 |---|---|
 | message (position 1) | The text, a template. |
 | `title=` | Optional title. |
-| `buttons=(…)` | 1–4 labels (default `OK`). |
+| `buttons=[…]` | 1–4 labels (default `OK`). |
 | `result=$v` | A number variable gets the button index (from 0); a text variable gets its label. |
 | `input=number \| text` | Ask for a value; `default=`, and for numbers `min=` / `max=`. |
 | `value=$v` | Receives the typed value. |
@@ -52,9 +52,9 @@ also works.
 [HTTP Request](#ref-HttpRequest) POSTs JSON to another machine and can read values from the reply.
 
 ```srs
-var count = 0
-var next = 0
-var photo: image
+var $count = 0
+var $next = 0
+var $photo: image
 HttpRequest "http://192.168.4.10:8080/report", wait=on, timeout=5s
   send "count" = $count               # a number (any expression)
   send "photo" = image $photo         # an image, base64 JPEG
@@ -71,7 +71,7 @@ end
 `/webhook/<name>`:
 
 ```srs
-var x = 0
+var $x = 0
 HttpReceive "orders", timeout=60s
   receive "x" -> $x
 end

@@ -4,7 +4,8 @@
 //   copy docs/manual/tools/shots.cjs into SimpleRobotApp/, then from SimpleRobotApp/:
 //   CTRL_PORT=9124 node shots.cjs [ref|main|all]      (default all), and delete the copy.
 // Uses the app's own Playwright (SimpleRobotApp/node_modules). Existing ref-*.png are kept unless
-// FORCE=1, so an interrupted run can be resumed.
+// FORCE=1, so an interrupted run can be resumed. ONLY=RaiseError,Return limits "ref" to those steps
+// (and retakes them); PW_CHANNEL=msedge uses an installed browser.
 const { chromium } = require("playwright");
 const fs = require("fs");
 const path = require("path");
@@ -35,38 +36,78 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const vis = loc => loc.locator("visible=true");
 
 async function openBuilder(page, name) {
+  // The editor remembers Blocks or Text; every picture starts in Blocks.
+  await page.evaluate(() => localStorage.removeItem("program.editorView"));
   await page.goto(`${APP}/program/builder?name=${encodeURIComponent(name)}`);
   await vis(page.getByText("Add Step", { exact: true })).first().waitFor({ timeout: 20000 });
   await sleep(900);
 }
 
 async function refShots(page) {
+  const only = (process.env.ONLY || "").split(",").filter(Boolean);
   for (const s of ref.steps) {
+    if (only.length && !only.includes(s.type)) continue;
     const file = path.join(OUT, `ref-${s.type}.png`);
-    if (fs.existsSync(file) && !process.env.FORCE) { note(`ref-${s.type}`, `${s.name} in the Blocks editor`); continue; }
+    if (fs.existsSync(file) && !process.env.FORCE && !only.length) { note(`ref-${s.type}`, `${s.name} in the Blocks editor`); continue; }
     try { await refShot(page, s); } catch (e) { console.log(`! ${s.type}: ${String(e.message).split(/\r?\n/)[0]}`); }
   }
   console.log(" reference shots done");
 }
 
+// The blocks around the instruction when its example only has it inside others (a raise in an if):
+// [] when it is at the top level. Blocks are entered one at a time, so each needs its own picture.
+function blocksAround(s) {
+  const lines = (s.example?.srs || "").split("\n").filter(l => l.trim());
+  const indent = l => l.length - l.trimStart().length;
+  const is = l => [s.keyword, ...s.aliases].some(k => l.trim() === k || l.trim().startsWith(`${k} `));
+  const at = lines.findIndex(is);
+  if (at < 0 || lines.some(l => is(l) && indent(l) === 0)) return [];
+  const around = [];
+  for (let i = at, depth = indent(lines[at]); i >= 0 && depth > 0; i--)
+    if (indent(lines[i]) < depth) { depth = indent(lines[i]); around.unshift(lines[i].trim().split(" ")[0]); }
+  return around;
+}
+
+const INSIDE = { if: "Inside the IF branch", repeat: "Inside the loop", while: "Inside the loop", for: "Inside the loop" };
+
+/** The step list as it is on screen: from under its header to above the Add Step button. */
+async function shootSteps(page, header, gap) {
+  const add = await vis(page.getByText("Add Step", { exact: true })).first().boundingBox();
+  const hdr = await vis(header).first().boundingBox();
+  // the Add Step button is as wide as the step list
+  const btnBox = await page.evaluate(({ ax, ay }) => {
+    let el = document.elementFromPoint(ax, ay);
+    while (el && el.getBoundingClientRect().width < 400) el = el.parentElement;
+    const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height };
+  }, { ax: add.x + add.width / 2, ay: add.y + add.height / 2 });
+  const y = Math.round(hdr.y + hdr.height + gap);
+  const clip = { x: Math.round(btnBox.x - 6), y, width: Math.round(btnBox.w + 12), height: Math.round(btnBox.y - 10 - y) };
+  return { png: await page.screenshot({ clip }), width: clip.width };
+}
+
 async function refShot(page, s) {
-  {
-    await openBuilder(page, `Example ${s.type}`);
-    const add = await vis(page.getByText("Add Step", { exact: true })).first().boundingBox();
-    const hdr = await vis(page.getByText("STEPS", { exact: true })).first().boundingBox();
-    // the Add Step button is as wide as the step list: crop from under the STEPS header to above it
-    const clip = { x: 0, y: Math.round(hdr.y + hdr.height + 18), width: 0, height: 0 };
-    const btnBox = await page.evaluate(({ ax, ay }) => {
-      let el = document.elementFromPoint(ax, ay);
-      while (el && el.getBoundingClientRect().width < 400) el = el.parentElement;
-      const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height };
-    }, { ax: add.x + add.width / 2, ay: add.y + add.height / 2 });
-    clip.x = Math.round(btnBox.x - 6); clip.width = Math.round(btnBox.w + 12);
-    clip.height = Math.round(btnBox.y - 10 - clip.y);
-    await page.screenshot({ path: path.join(OUT, `ref-${s.type}.png`), clip });
-    note(`ref-${s.type}`, `${s.name} in the Blocks editor`);
-    process.stdout.write(".");
+  const file = path.join(OUT, `ref-${s.type}.png`);
+  await openBuilder(page, `Example ${s.type}`);
+  const shots = [await shootSteps(page, page.getByText("STEPS", { exact: true }), 18)];
+  const around = blocksAround(s);
+  for (const _ of around) {
+    await vis(page.getByText("Enter", { exact: true })).first().click({ force: true });
+    await sleep(1200);
+    shots.push(await shootSteps(page, page.getByText(/steps? in this block$/), 24));
   }
+  if (!around.length) fs.writeFileSync(file, shots[0].png);
+  else {
+    // one picture: each block above what is inside it
+    const sheet = await page.context().newPage();
+    await sheet.setContent(`<body style="margin:0"><div id="s" style="width:${shots[0].width}px;background:#f3f4f6;padding-bottom:8px">${shots.map((p, i) =>
+      (i ? `<div style="font:600 14px 'Segoe UI',sans-serif;color:#475569;padding:18px 8px 4px;margin-top:14px;border-top:1px solid #d1d5db">${INSIDE[around[i - 1]] || `Inside ${around[i - 1]}`}</div>` : "")
+      + `<img style="display:block;width:${p.width}px" src="data:image/png;base64,${p.png.toString("base64")}">`).join("")}</div>`);
+    await sleep(300);
+    await sheet.locator("#s").screenshot({ path: file });
+    await sheet.close();
+  }
+  note(`ref-${s.type}`, `${s.name} in the Blocks editor`);
+  process.stdout.write(".");
 }
 
 async function modal(page, programName, cardNo, label, desc, id, caption) {
@@ -123,7 +164,7 @@ async function mainShots(page, ctx) {
 
   // validation problems
   await openBuilder(page, "Validation Demo");
-  const chip = vis(page.getByText(/error/)).first();
+  const chip = vis(page.getByLabel(/error/)).first();
   await chip.click({ force: true });
   await sleep(1500);
   await page.screenshot({ path: path.join(OUT, "validation.png") });
@@ -176,7 +217,7 @@ async function mainShots(page, ctx) {
 
 (async () => {
   await ctrl();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.25 });
   ctx.setDefaultNavigationTimeout(180000);
   const page = await ctx.newPage();

@@ -14,15 +14,15 @@ A routine's variables can be **parameters**:
 
 | Mode | Text | Direction |
 |---|---|---|
-| in | `param in slot = 0` | The caller passes a value in. |
-| out | `param out picked: bool = off` | The routine passes a value back. |
-| in-out | `param inout tally = 0` | Both. |
+| in | `param in $slot = 0` | The caller passes a value in. |
+| out | `param out $picked: bool = off` | The routine passes a value back. |
+| in-out | `param inout $tally = 0` | Both. |
 
 ```srs
 #!srs 1
 @program {"name": "PickPart", "isRoutine": true}
-param in slot = 0
-param out picked: bool = off
+param in $slot = 0
+param out $picked: bool = off
 
 MoveJ Approach
 JumpL stack Bins[$slot], z=40, speed=150

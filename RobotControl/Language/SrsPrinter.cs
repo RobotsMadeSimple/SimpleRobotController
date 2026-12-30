@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Controller.RobotControl.Execution;
 using Controller.RobotControl.Programs;
 using K = Controller.RobotControl.Programs.FieldKinds;
 
@@ -43,7 +44,7 @@ internal sealed class SrsPrinter
         if (includeHeader)
         {
             var h = SrsJson.ToJson(normalized);
-            foreach (var k in new[] { "id", "steps", "variables", "lastUpdatedUnixMs" }) h.Remove(k);
+            foreach (var k in new[] { "id", "steps", "variables", "lastUpdatedUnixMs", "controllerVersion", "formatVersion" }) h.Remove(k);
             pr.Emit("@program " + SrsJson.Write(h), 0);
         }
         var vars = normalized.Variables ?? [];
@@ -109,8 +110,8 @@ internal sealed class SrsPrinter
     /// <summary>Raw is kept for what reads as an expression — a number, on/off, or anything with a
     /// <c>$</c>, an operator or a call; a bare word (<c>g</c>, <c>P1</c>) is written as text.</summary>
     private static bool LooksLikeExpression(string v) =>
-        SrsText.TryLiteral(v, false, out _) || SrsText.IsBoolWord(v, out _) ||
-        v.Any(ch => ch is '$' or '(' or '+' or '-' or '*' or '/' or '<' or '>' or '=' or '!' or '%' or '^' or '?' or '&' or '|');
+        SrsText.TryLiteral(v, false, out _) || SrsText.IsBoolWord(v, out _) || HereWord.Is(v) ||
+        v.Any(ch => ch is '$' or '(' or '+' or '-' or '*' or '/' or '×' or '÷' or '−' or '<' or '>' or '=' or '!' or '%' or '^' or '?' or '&' or '|');
 
     private static bool IsLoneString(string v)
     {
@@ -202,6 +203,10 @@ internal sealed class SrsPrinter
         if (string.IsNullOrEmpty(pn) || pn.Contains('{') || pn.Contains('$')) return null;
         return _names.RefName(SrsRefKind.Point, via ? s.ViaPointId : s.PointId, pn);
     }
+
+    private static bool HasNoTarget(ProgramStep s) =>
+        s.GridPoint == null && s.StackPoint == null && string.IsNullOrEmpty(s.PointNameExpr) &&
+        string.IsNullOrEmpty(s.PointId) && string.IsNullOrEmpty(s.PointName);
 
     private static string? AxesText(ProgramStep s, JsonObject j, FieldSpec f)
     {
@@ -328,7 +333,7 @@ internal sealed class SrsPrinter
                     if (t == null) return null;
                     parts.Add(t);
                 }
-                return "(" + string.Join(", ", parts) + ")";
+                return "[" + string.Join(", ", parts) + "]";
             }
             default: return null;
         }
@@ -342,6 +347,13 @@ internal sealed class SrsPrinter
                            ISet<string>? skip = null, string? prefix = null, string posSep = " ", string bareSep = " ")
     {
         var head = new StringBuilder(keyword);
+        // A move to fixed axes and no saved target: MoveL x=100, y=100, z=100. A Jump's z= is its lift
+        // height, so there the position goes in parentheses.
+        if (prefix == null && SrsParser.OverrideField(spec) is { } set && HasNoTarget(s) && AxesText(s, j, set) is { } xyz)
+        {
+            prefix = spec.Fields.Any(f => f.Arg == "z") ? xyz : xyz[1..^1];
+            skip = new HashSet<string>(skip ?? new HashSet<string>()) { set.Arg };
+        }
         if (prefix != null) head.Append(' ').Append(prefix);
         else
         {
@@ -359,12 +371,26 @@ internal sealed class SrsPrinter
                 pos.Add("toggle");
                 skip = new HashSet<string>(skip ?? new HashSet<string>()) { "action" };
             }
+            // SetOutput $io.Arduino_Nano.Valve on
+            if (s.Type == StepType.SetOutput && s.OutputCard == "io" && pos.Count >= 3 && !HasExpr(s, "outputNumber") &&
+                _names.PartText(s.OutputDeviceId, s.OutputNumber, DevicePartKind.Output) is { } output)
+            {
+                pos.RemoveRange(0, 3);
+                pos.Insert(0, output);
+            }
             if (pos.Count > 0) head.Append(' ').Append(string.Join(posSep, pos));
         }
         var named = new List<string>();
         bool blendDone = false;
+        // The pin or axis by its name, in place of device= and pin= / axis=.
+        var part = SrsParser.PartFields(spec);
+        string? partText = part is not { } pf || HasExpr(s, pf.Index) ? null
+            : pf.Kind == DevicePartKind.Axis ? _names.PartText(s.AuxDeviceId, s.AuxAxisIndex, pf.Kind)
+            : _names.PartText(s.LoadCellDeviceId, s.LoadCellPin, pf.Kind);
+        if (partText != null) named.Add(partText);
         foreach (var f in spec.Fields.Where(f => f.Arg.Length > 0 && Settable(f)))
         {
+            if (partText != null && (f.Key == part!.Value.Device || f.Key == part.Value.Index)) continue;
             if (skip != null && skip.Contains(f.Arg)) continue;
             if (f.Key == "blend" && s.Type is StepType.MoveL or StepType.JumpL && s.Blend == true &&
                 (s.BlendRadius != null || HasExpr(s, "blendRadius")))
@@ -495,7 +521,7 @@ internal sealed class SrsPrinter
     /// against the step. Not ok when the form does not read back as exactly one clean step.</summary>
     private (bool Ok, JsonObject Diff, bool MissingArg) Check(ProgramStep s, JsonObject want, Form f)
     {
-        var doc = SrsParser.Parse(f.Snippet(), _names);
+        var doc = SrsParser.Parse(f.Snippet(), _names, IsPoint);
         if (doc.Steps.Count != 1 || doc.Vars.Count > 0) return (false, new(), false);
         bool missingArg = false;
         foreach (var p in doc.Problems.Where(p => p.Severity == "error"))
@@ -505,7 +531,7 @@ internal sealed class SrsPrinter
         }
         var node = doc.Steps[0];
         var problems = new List<TextProblem>();
-        if (SrsLanguage.CheckStringAssignment(node, _vars.ToDictionary(kv => kv.Key, kv => kv.Value.IsString == true), problems) > 0)
+        if (SrsLanguage.CheckStringAssignment(node, _vars.Where(kv => kv.Value.IsPoint != true).ToDictionary(kv => kv.Key, kv => kv.Value.IsString == true), problems) > 0)
             return (false, new(), false);
         var got = SrsLanguage.BuildStep(node, null, problems, null);
         if (got.Type == StepType.GoToLabel) SrsLanguage.ResolveGoto(got, node, _labels, problems, null);
@@ -749,10 +775,13 @@ internal sealed class SrsPrinter
                 return f.Line(s.UnknownStepType != null && Str(s.UnknownStepType) is { } u ? "unknown " + u : "unknown");
             case StepType.SetVariable:
             {
-                var name = Var(s.VariableName);
+                var name = PointAxis(s.VariableName) ?? Var(s.VariableName);
                 if (name == null || s.VariableExpr == null) return null;
                 bool isString = s.VariableName != null && _vars.TryGetValue(s.VariableName, out var vd) && vd.IsString == true;
-                var rhs = isString ? Str(s.VariableExpr) : ExprOrTemplate(s.VariableExpr, false);
+                var rhs = isString ? Str(s.VariableExpr)
+                        : IsPoint(s.VariableName) && HereWord.Is(s.VariableExpr) ? s.VariableExpr.Trim()
+                        : IsPoint(s.VariableName) && !string.IsNullOrEmpty(s.PointId) ? Str(_names.NameOf(SrsRefKind.Point, s.PointId) ?? s.VariableExpr)
+                        : ExprOrTemplate(s.VariableExpr, false);
                 return rhs == null ? null : f.Line($"{name} = {rhs}");
             }
             case StepType.ListOp: return ListOp(s, f);
@@ -769,9 +798,13 @@ internal sealed class SrsPrinter
                 if (s.WaitMode != "duration") return null;
                 return f.Line(Generic(s, j, spec!, "Wait", skip));
             }
-            case StepType.SavePosition:
+            case StepType.SavePosition: 
                 if (s.SavePositionTo == "point" && TargetLike(s) is { } pt)
-                    return f.Line(Generic(s, j, spec!, "SavePosition", new HashSet<string> { "to", "point" }, prefix: "point " + pt));
+                    return f.Line(Generic(s, j, spec!, "SavePosition", new HashSet<string> { "to" }, prefix: pt));
+                if (s.SavePositionTo == "variable" && Var(s.VariableName) is { } sv)
+                    return f.Line(Generic(s, j, spec!, "SavePosition", new HashSet<string> { "to", "var" }, prefix: sv));
+                if (s.SavePositionTo == "point" && string.IsNullOrEmpty(s.PointId) && string.IsNullOrEmpty(s.PointName) && s.SavePositionSource == null)
+                    return f.Line("SavePosition");
                 return f.Line(Generic(s, j, spec!, "SavePosition"));
             case StepType.GripperAction:
                 if (s.GripperAction == "GripTo")
@@ -837,8 +870,15 @@ internal sealed class SrsPrinter
         return rows;
     }
 
+    /// <summary><c>$p.z</c> for the variable name <c>p.z</c> of a point's axis, else null.</summary>
+    private static string? PointAxis(string? name) =>
+        name?.Split('.') is [var p, var axis] && SrsCursor.IsIdent(p) && ListVar.IsAxis(axis) ? "$" + name : null;
+
+    private bool IsPoint(string? name) => name != null && _vars.TryGetValue(name, out var v) && v.IsPoint == true;
+
     private Form? ListOp(ProgramStep s, Form f)
     {
+        bool point = IsPoint(s.VariableName) && s.ListIndex == 0 && !HasExpr(s, "listIndex");
         var name = Var(s.VariableName);
         if (name == null) return null;
         string? Index()
@@ -893,7 +933,7 @@ internal sealed class SrsPrinter
                 var v = Value();
                 if (v != null) return f.Line($"{name}[{i}] = {v}");
                 var fl = Fields();
-                return fl != null ? f.Line($"{name}[{i}] = ({fl})") : null;
+                return fl == null ? null : f.Line(point ? $"{name} = ({fl})" : $"{name}[{i}] = ({fl})");
             }
             case "setField":
             {
@@ -983,13 +1023,20 @@ internal sealed class SrsPrinter
         if (v.ParamMode is ParamModes.In or ParamModes.Out or ParamModes.InOut && !computed)
             sb.Append("param ").Append(v.ParamMode == ParamModes.InOut ? "inout" : v.ParamMode).Append(' ');
         else sb.Append(computed ? "computed " : "var ");
-        sb.Append(SrsCursor.IsIdent(v.Name) && !DeclReserved.Contains(v.Name) ? v.Name : SrsText.Quote(v.Name));
+        sb.Append(SrsCursor.IsIdent(v.Name) ? "$" + v.Name : SrsText.Quote(v.Name));
 
         string? init = null;
-        if (v.Items != null)
+        if (v.IsPoint == true && v.Items is { Count: 1 })
+        {
+            sb.Append(": point");
+            var one = ListInit(v.Items, ListElementType.Point);
+            if (one == null) return null;
+            if (one != "[()]") init = one[1..^1];
+        }
+        else if (v.Items != null)
         {
             var elem = v.ElementType ?? ListElementType.Record;
-            sb.Append(": list ").Append(elem switch { ListElementType.Number => "number", ListElementType.Boolean => "bool", ListElementType.Point => "point", _ => "record" });
+            sb.Append(": list[").Append(elem switch { ListElementType.Number => "number", ListElementType.Boolean => "bool", ListElementType.Point => "point", _ => "record" }).Append(']');
             if (v.Items.Count > 0) init = ListInit(v.Items, elem);
         }
         else if (v.IsImage == true) sb.Append(": image");
@@ -1013,9 +1060,6 @@ internal sealed class SrsPrinter
             sb.Append("  # ").Append(v.Description);
         return sb.ToString();
     }
-
-    private static readonly HashSet<string> DeclReserved = new(StringComparer.OrdinalIgnoreCase)
-        { "var", "computed", "param", "global", "persistent", "input", "monitor", "in", "out", "inout" };
 
     private static readonly string[] Axes = ["x", "y", "z", "rx", "ry", "rz"];
 
@@ -1061,6 +1105,6 @@ internal sealed class SrsPrinter
                 }
             }
         }
-        return "(" + string.Join(", ", parts) + ")";
+        return "[" + string.Join(", ", parts) + "]";
     }
 }

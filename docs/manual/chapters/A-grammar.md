@@ -28,10 +28,10 @@ attr        = "@" ( "name" STRING | "off" | "id" STRING | "with" JSON | "program
 comment     = "#" text | "##" text ;                 (* paragraph → Note; "##" → section *)
 
 decl        = { "global" | "persistent" | "input" | "monitor" }
-              ( "var" | "computed" | "param" ( "in" | "out" | "inout" ) ) NAME [ ":" type ] [ "=" init ] ;
+              ( "var" | "computed" | "param" ( "in" | "out" | "inout" ) ) ( VAR | STRING ) [ ":" type ] [ "=" init ] ;
 type        = "number" | "bool" | "string" | "image" | "stopwatch"
-            | "list" ( "number" | "bool" | "point" | "record" ) ;
-init        = EXPR | STRING | "(" [ value { "," value } ] ")" ;
+            | "list" "[" ( "number" | "bool" | "point" | "record" ) "]" ;
+init        = EXPR | STRING | tuple | "[" [ value { "," value } ] "]" ;
 
 stmt        = if | loop | switch | try | assign | listop | flow | keyword-stmt ;
 if          = "if" COND NL body { ( "elif" | "else if" ) COND NL body } [ "else" NL body ] "end" ;
@@ -61,7 +61,7 @@ args        = named { "," named } ;
 named       = IDENT "=" value ;
 value       = EXPR | STRING | BOOL | NUMBER [ "ms" | "s" ] | tuple | list | target ;
 tuple       = "(" IDENT "=" EXPR { "," IDENT "=" EXPR } ")" ;
-list        = "(" NAME { "," NAME } ")" ;
+list        = "[" NAME { "," NAME } "]" ;
 target      = "here" | NAME | STRING | VARREF | ( "grid" | "stack" ) NAME "[" EXPR [ "," EXPR ] "]" ;
 POS         = NAME | STRING | NUMBER [ unit ] | BOOL | VARREF | "(" EXPR ")" | target | "J" INT | "toggle" ;
 NAME        = IDENT | STRING ;

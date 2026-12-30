@@ -92,7 +92,7 @@ public sealed class BackupService
     public static readonly IReadOnlyList<string> AllowedDirs =
     [
         "builtPrograms", "programImages", "vision_programs", "cameraCalibrations",
-        "cells", "pluginConfigs", "dxf",
+        "cells", "pluginConfigs", "dxf", "gcode",
     ];
 
     private sealed record Category(string Key, string Label, string Path, CountKind Kind);
@@ -112,6 +112,7 @@ public sealed class BackupService
         new("cells",          "Cell packages",        "cells",              CountKind.SubDirs),
         new("pluginConfigs",  "Plugin settings",      "pluginConfigs",      CountKind.FilesAll),
         new("dxf",            "DXF files",            "dxf",                CountKind.FilesAll),
+        new("gcode",          "G-code files",         "gcode",              CountKind.FilesAll),
         new("ioDevices",      "IO devices",           "io_devices.json",    CountKind.JsonArrayProp),
         new("robotConfig",    "Robot configuration",  "robot-config.json",  CountKind.Present),
         new("auxConfig",      "Aux axis settings",    "aux_config.json",    CountKind.Present),

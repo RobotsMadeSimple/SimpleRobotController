@@ -36,6 +36,11 @@ Every change to a point is recorded in the points history.
 Use a local frame whenever a group of points belongs to something that can move: teach the points
 in the local frame, and if the fixture moves, re-teach only the frame.
 
+To measure a frame, open **Space → Locals**, tap **New Local** (or the frame) and then **Calibrate with the wizard**. The wizard has you touch the
+origin, then a point along X, and for a tilted surface a point on the Y side, and works out the offset
+and rotation. To measure a frame again after the fixture moved, open it and tap **Recalibrate with the
+wizard**; programs that use it follow.
+
 ```srs
 SetLocal Fixture1
 MoveL here, offset=(x=10, y=10)   # 10 mm along the fixture's own x and y
@@ -66,6 +71,8 @@ A move's target is one of:
 | A template naming a point | `MoveL "bin{$i}"`, `MoveL $target` | Filled in, then looked up by name; `pointNotFound` if nothing matches. |
 | A grid cell | `MoveL grid Tray[$r, $c]` or `grid Tray[$n]` | See below. |
 | A stack slot | `MoveL stack Bins[$i]` | See below. |
+| Coordinates | `MoveL x=250, y=40, z=120, rz=90` | A position written out. An axis left out keeps its current value. |
+| Point variable | `MoveL $pick` | The position held by a [point variable](#data). |
 | Here | `MoveL here, offset=(z=20)` | No target: the move starts from the current position, so offsets are relative. |
 
 ## Offsets, overrides and frames on a move
@@ -92,19 +99,45 @@ set, a single index also works: `Tray[6]` is row 1, column 2 of a four-column gr
 A **stack** is a base point plus an offset per slot: slot *i* is *base + i × offset*. With a maximum
 count set, the index wraps round.
 
+In text, write the word `grid` or `stack`, then the name, then the cell in square brackets. Rows,
+columns and slots count from 0, and any of them may be an expression:
+
+```srs
+var $i = 0
+
+MoveL grid Tray[0, 0]             # first row, first column
+MoveL grid Tray[1, 2]             # second row, third column
+MoveL grid Tray[$i]               # by number, along each row in turn
+JumpL grid Tray[$i], z=60         # a jump also needs its lift height
+MoveL stack Bins[$i], speed=50    # a stack slot
+```
+
+A name with spaces is written with underscores or in quotes: `grid Parts_Tray[0]` or
+`grid "Parts Tray"[0]`.
+
 Both are edited under **Space**. The validator reports `untaughtGrid` (a warning) for a grid or stack
 whose offsets are all zero — every cell would be the same position.
 
 ## Saving the current position
 
-[Save Position](#ref-SavePosition) stores where the robot is — into a Points list or into a saved
-point:
+[Save Position](#ref-SavePosition) stores where the robot is in a saved point:
 
 ```srs
-var taught: list point
-SavePosition $taught, mode=append      # build a path by teaching
-SavePosition point Pick1               # overwrite (or create) a saved point
+SavePosition Pick1         # overwrite (or create) the saved point
 ```
+
+To keep it in a variable instead, use [Set Variable](#ref-SetVariable) with `here`,
+the robot's position when the step runs:
+
+```srs
+var $pick: point
+var $taught: list[point]
+$pick = here
+$taught.append(here)       # build a path by teaching
+$taught[0] = here          # change one point of the list
+```
+
+`lastTarget` in place of `here` is the last commanded position.
 
 The position is expressed in the program's active local frame, so moving to it later under the same
 local lands on the same spot.

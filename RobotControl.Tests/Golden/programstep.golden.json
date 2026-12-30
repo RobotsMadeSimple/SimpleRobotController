@@ -74,6 +74,8 @@
   "saveImagePath": "captures/img_$time_ms.jpg",
   "saveImageCameraId": "cam-1",
   "recordVariableName": "forceData",
+  "recordValueExpr": "$grams * 2",
+  "recordIntervalMs": 250,
   "exportFormat": "csv",
   "exportPath": "exports/run_$time_ms.csv",
   "exportColumns": [{ "key": "t", "expr": "$t" }, { "key": "data", "listVar": "forceData" }],
@@ -228,5 +230,9 @@
     "contourReversed": [1],
     "contourStarts": { "0": { "x": 5, "y": 5 } },
     "expressions": { "activeSpeed": "$feed * 2" }
-  }
+  },
+  "gcodeFile": "part.nc",
+  "gcodeText": "G21 G90\nG1 X10 F600",
+  "gcodeZero": "current",
+  "gcodeAxis": "aux"
 }

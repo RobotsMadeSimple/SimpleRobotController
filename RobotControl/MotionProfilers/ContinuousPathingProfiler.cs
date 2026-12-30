@@ -193,12 +193,11 @@ namespace Controller.RobotControl.MotionProfilers
             double s = scurve != null ? scurve.Position(t) : scalar.Sample(t);
             lastS = s;
 
-            for (int i = 0; i < segments.Count; i++)
-            {
-                double prev = i == 0 ? 0 : cumulative[i - 1];
-                if (s <= cumulative[i])
-                    return segments[i].Sample(s - prev);
-            }
+            // The first segment ending at or after s. A search, not a scan: a G-code path can have
+            // thousands of segments and this runs on every motion tick.
+            int i = cumulative.BinarySearch(s);
+            if (i < 0) i = ~i;
+            if (i < segments.Count) return segments[i].Sample(s - (i == 0 ? 0 : cumulative[i - 1]));
 
             return segments[^1].Sample(segments[^1].Length);
         }

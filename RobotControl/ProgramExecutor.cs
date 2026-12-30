@@ -508,6 +508,7 @@ namespace Controller.RobotControl
         {
             if (!_isPaused) return;
             _isPaused = false;
+            GcodeSteps.ResumeOutputs(_ctx);
             // Any interrupted motion is re-dispatched by Update() on the control
             // loop thread — Resume() runs on the WebSocket thread, where calling
             // StartContinuousMove would race the motion thread. Armed before
@@ -551,6 +552,9 @@ namespace Controller.RobotControl
             // reply is discarded) and re-sent when Continue reaches it again.
             _ctx.PluginState.Reset("stopped");
 
+            // A laser, spindle or torch must not stay on over a stopped tool; Continue turns it back on.
+            GcodeSteps.PauseOutputs(_ctx);
+
             _vars.SavePersistent();
             _running  = false;
             _isPaused = true;
@@ -588,6 +592,7 @@ namespace Controller.RobotControl
             foreach (var (_, rec) in _ctx.ProgramRecordings)
                 _ctx.Controller.IoHistory.StopRecording(rec.RecordingId);
             _ctx.ProgramRecordings.Clear();
+            _ctx.ValueRecordings.Clear();
             _ctx.ResetRunState(pluginCancelReason);
         }
 
@@ -651,6 +656,13 @@ namespace Controller.RobotControl
             // Conveyor tracking stopped off this thread (belt too fast, out of reach, the part left
             // the window): a catchable error for whatever step is running.
             if (_ctx.RaiseConveyorFault()) return;
+
+            // Values being recorded (Start Recording), whatever step is running.
+            if (_ctx.ValueRecordings.Any)
+            {
+                _vars.RefreshStopwatches();
+                if (!_ctx.ValueRecordings.Tick(_ctx)) return;
+            }
 
             // Blocking on a background program finishing
             if (_ctx.WaitingForBackground != null)
@@ -740,6 +752,9 @@ namespace Controller.RobotControl
                 return; // Re-enter next tick with updated stack
             }
 
+            // Joint 4 is about to turn something else: the next step starts from the new RZ.
+            if (!_isBackground && _ctx.Controller.Joint4Changing) return;
+
             // A Try retry waiting out its delay.
             if (frame.ResumeAtMs > 0)
             {
@@ -748,7 +763,8 @@ namespace Controller.RobotControl
             }
 
             var step = frame.Steps[frame.Index];
-            if (PauseBeforeStep(step, frame)) return;
+            // (A G-code step coming back for its next batch of moves is not a new step.)
+            if (frame.Expansion == null && PauseBeforeStep(step, frame)) return;
             if (Diag.Enabled) Diag.StepStart(frame.Index, step.Type);
             long execTs = Diag.Enabled ? Diag.Now() : 0;
             ExecuteStep(step, frame);
@@ -943,11 +959,13 @@ namespace Controller.RobotControl
             StepType.SetTool or StepType.SetSpeedL or StepType.SetSpeedJ or StepType.SetSpeedFactor => true,
             StepType.SetLocal or StepType.ClearLocal or StepType.RunHoming or StepType.ThreadMove => true,
             StepType.ConveyorTrack or StepType.ConveyorEndTracking => true, // tracking drives the robot
+            StepType.GcodeProgram => true,
             _ => false,
         };
 
         private void Finish(ProgramStatus status, string description)
         {
+            if (status == ProgramStatus.Error) description = _ctx.Readable(description);
             // An error while a step's handler runs is that step's: the monitor marks it.
             if (status == ProgramStatus.Error && _ctx.CurrentStep is { } failing)
                 _ctx.Progress.Failing(failing, null);

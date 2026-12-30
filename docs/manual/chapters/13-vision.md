@@ -23,10 +23,10 @@ meets its limits. The program passes when every tool that counts toward the pass
 ## Run Vision
 
 ```srs
-var ok: bool = off
-var edgeAngle = 0
-var cells: list record
-var parts: list point
+var $ok: bool = off
+var $edgeAngle = 0
+var $cells: list[record]
+var $parts: list[point]
 RunVision Detect_Parts, frame=robot, pass=$ok
   Top_edge.angle -> $edgeAngle        # a value of a tool
   Slots.cells -> $cells               # one record per grid cell
@@ -57,7 +57,7 @@ Variables named in rows are created if not declared.
 |---|---|
 | `pixel` (default) | pixels of the image, origin top-left, y down |
 | `normalized` | 0–1 of the image width and height |
-| `robot` | millimetres on the camera's calibration plane; points get `z` = the plane's Z. Needs a calibrated camera (`cameraNotCalibrated` otherwise); `$camera.<id>.calibrated` tells. |
+| `robot` | millimetres on the camera's calibration plane; points get `z` = the plane's Z. Needs a calibrated camera (`cameraNotCalibrated` otherwise); `$camera.<name>.calibrated` tells. |
 
 Widths, radii and distances always stay in pixels. Angles are degrees, positive clockwise on screen.
 
@@ -97,7 +97,7 @@ end
 ## Images
 
 ```srs
-var photo: image
+var $photo: image
 CaptureImage $photo, camera=Top_Camera                 # into an image variable
 SaveImage "shots/part-{$time_ms}.jpg", camera=Top_Camera   # straight to a file
 ```

@@ -98,6 +98,7 @@ namespace Controller.RobotControl.Execution
                 Accel = ev.OptionalField(step, "accel", step.Accel),
                 Decel = ev.OptionalField(step, "decel", step.Decel),
                 ApplySpeedOverride = true,   // program move — subject to the speed override
+                Turn = step.GcodeTurn,
             };
 
             ctx.Motion.Enqueue(cmd);

@@ -16,7 +16,7 @@ underscore form in expressions (`$io.Arduino_Nano.Load_Cell`).
 ```srs
 SetOutput stb 1 on                         # card number value
 SetOutput relay 3 off
-SetOutput io Arduino_Nano 7 on             # an IO device pin
+SetOutput $io.Arduino_Nano.Output_1 on             # an IO device pin
 SetOutput stb 2 toggle                     # flip the current state
 SetOutput stb 2 ($count > 3)               # an expression: non-zero = on
 SetOutput relay 2 on, pulse=250ms          # on for 250 ms, then off again
@@ -61,7 +61,7 @@ A typical handshake with another machine: raise a request, wait for its answer w
 the request.
 
 ```srs
-var late: bool = off
+var $late: bool = off
 SetOutput stb 1 on                               # "part ready"
 Wait until $stb.in2, timeout=10s, timedOut=$late # "taken"
 SetOutput stb 1 off
@@ -76,17 +76,40 @@ An IO device pin configured as a load cell reads a calibrated weight. In express
 **grams**; [Read Load Cell](#ref-ReadLoadCell) can convert to kg, N, lb or oz.
 
 ```srs
-var grams = 0
-var rec: list record
-Tare device=Arduino_Nano, pin=2                       # zero it
-ReadLoadCell $grams, device=Arduino_Nano, pin=2       # into a variable
-StartRecording $rec, device=Arduino_Nano, pin=2       # record while moving …
+var $grams = 0
+var $rec: list[record]
+Tare $io.Arduino_Nano.Load_Cell                       # zero it
+ReadLoadCell $grams, $io.Arduino_Nano.Load_Cell       # into a variable
+StartRecording $rec, value=$io.Arduino_Nano.Load_Cell, every=20ms   # record while moving …
 MoveL Pick1, until=$io.Arduino_Nano.Load_Cell >= 2000 # … press until 2 kg
-StopRecording device=Arduino_Nano, pin=2              # … samples {t, v, r} land in $rec
+StopRecording $rec                                    # … samples {t, v} land in $rec
 ExportData csv "logs/press-{$time_ms}.csv"
   "series" = list $rec
 end
 ```
+
+## Recording values
+
+[Start Recording](#ref-StartRecording) adds a value to a list at an interval while the program goes on with
+its next steps, until [Stop Recording](#ref-StopRecording) or the end of the program. The value can be a
+variable, an input, a property or any expression:
+
+```srs
+var $n = 0
+var $log: list[record]
+var $path: list[point]
+StartRecording $log, value=$robot.z, every=50ms    # {t, v}: milliseconds since the start, and the value
+StartRecording $path, value=here                   # the robot's position, every 100 ms
+MoveL Pick1, speed=20
+StopRecording                                      # both of them; StopRecording $log stops one
+$n = $log.length
+ExportData csv "logs/height-{$time_ms}.csv"
+  "series" = list $log
+end
+```
+
+A `list[number]` gets the plain values. Samples are added at the end of the list, so use `$log.clear()` before
+recording again.
 
 ## Aux axes, grippers, conveyors and rotary tables
 
@@ -105,11 +128,15 @@ role-specific steps use its configured distances and speeds.
 ```srs
 GripperAction open
 GripperAction close, until=$io.Arduino_Nano.Input_1 >= 300
-ConveyorAction forward, device=Aux_Stepper, axis=2
+ConveyorAction forward, $aux.Aux_Stepper.2
 Wait until $stb.in1
-ConveyorAction stop, device=Aux_Stepper, axis=2
-RotaryIndex +1, count=3, device=Aux_Stepper, axis=3
+ConveyorAction stop, $aux.Aux_Stepper.2
+RotaryIndex +1, count=3, $aux.Aux_Stepper.3
 ```
 
-Aux positions read as `$aux.<deviceId>.<axis>.position` (steps) and `$aux.<deviceId>.moving`.
+An axis is written `$aux.`, the device's name, then the axis's name or its number: `$aux.Aux_Stepper.0`.
+A name's spaces and other characters become `_`. The same words read its state in an expression:
+`$aux.Aux_Stepper.0.position` (steps), and `$aux.Aux_Stepper.moving` for the whole device. Load cells and
+outputs of an IO device work the same way: `Tare $io.Arduino_Nano.Load_Cell`,
+`SetOutput $io.Arduino_Nano.Output_1 on`. A pin without a name is written `device=Arduino_Nano, pin=2`.
 Aux steps run in background programs too.

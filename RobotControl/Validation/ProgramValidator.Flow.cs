@@ -193,6 +193,7 @@ namespace Controller.RobotControl.Validation
                     if (string.IsNullOrWhiteSpace(expr)) continue;
                     given.Add(k);
                     if (p.IsString == true) CheckTemplate(expr, at, field, ValidationSeverity.Warning);
+                    else if (p.IsPoint == true) CheckPointValue(expr, at, field);
                     else if (p.ToListVar() != null)
                     {
                         var ln = expr.Trim().TrimStart('$');

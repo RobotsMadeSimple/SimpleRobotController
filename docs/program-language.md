@@ -94,6 +94,7 @@ killBackgroundOnStop, lastUpdatedUnixMs }`. A program can be one of three kinds:
 `ProgramVariable` comes in these kinds:
 
 - number, boolean (`isBoolean`), string (`isString` + `stringValue`) and image (`isImage`) scalars;
+- one point (`isPoint`, with `items` holding that one element and `elementType` Point);
 - lists (`items` + `elementType`: Number | Boolean | Point | Record);
 - stopwatches (`isStopwatch`);
 - computed formulas (`isComputed`).
@@ -387,7 +388,7 @@ the literal sits in the field and an expression goes in `expressions[exprKey]`.
 | **Switch** (SPEL `Select`, RAPID `TEST`) | Logic & flow | `switchExpr` (*expression*, required); `switchCases: SwitchCase[]` where `SwitchCase {id, values: string[], steps: ProgramStep[]}` (each value is an expression, compared with `==` within 1e-9); `switchDefault?: ProgramStep[]` | Evaluates `switchExpr` once. The first case with any equal value runs; otherwise the default. No fall-through. Numeric only: test strings with `if $s.contains(…)`. Validator: `duplicateCaseValue` (warning, for literal duplicates), `emptyBranch` (as for If). | A row like `IfConditionBody`: a case chip per value, an Enter pill per case, add Case / Default. Text: `switch … case … default … end`. |
 | **Try** (RAPID `ERROR` + `RETRY`; SPEL `OnErr` + `EResume`) | Logic & flow | `trySteps`; `catchSteps?`; `tryRetries?: int` (default 0); `tryRetryDelayMs?: int` (default 0, ms); `catchCodes?: string[]` (empty = every catchable code); `errorVariableName?` (string variable, receives the message); `errorCodeVariableName?` (string variable, receives the code) | Enter: push a `Try` marker frame, then the body. When `ctx.Fail(code, msg)` happens inside, at any depth (routines too):<br>• Pop frames down to the Try marker.<br>• If attempts ≤ `tryRetries`, wait `tryRetryDelayMs`, then push the body again.<br>• Otherwise write the error variables and push `catchSteps`.<br>• An empty catch means ignore the error and continue after the block.<br>• A code not in `catchCodes` propagates outward.<br>Catchable vs fatal: see below. | A row with Try / Catch bodies like If. Settings: retries, delay, codes (a multi-select from the catalog's code list), variables. "Wrap in Try" in the select bar. Text: `try … catch … end`. |
 | **Wait on-timeout** | Variables & timing | `Wait.waitTimeoutAction?: "continue" \| "error"` (default continue) | `error`: on timeout, `ctx.Fail("waitTimeout", "Timed out after N ms waiting for <cond>")`. | A segment under Timeout. Text: `onTimeout=error`. |
-| **Routine parameters** (RAPID `PROC (num a, INOUT num b)`, SPEL `ByRef`) | — | `ProgramVariable.paramMode?: "in" \| "out" \| "inOut"` (on a routine's variables); `CallRoutine.routineArgs?: {param: expr\|template}`; `CallRoutine.routineOutputs?: [{key: param, variableName}]` (the `PluginOutputMapping` shape) | `CallRoutine` pushes a new `Routine` frame (instead of `Plain`) that holds the outputs. After `Vars.Initialize(routine)`, each `in`/`inOut` param is set from its argument, evaluated in the *caller's* scope before the push. A template argument is for a string param. On Return, or when the frame is exhausted, each mapped `out`/`inOut` param is copied to the caller's variable. Params live in today's shared scope, so name them distinctly (true locals are P3). Validator: `unknownParam`, `paramMissing` (an `in` param with no arg and no default — a warning, because the declared value is used), `paramOutputType`. | VariableEditModal: a "Routine parameter" segment (Not a param / In / Out / In-Out), shown only on routines. CallRoutine: an argument row per `in`/`inOut` param (an ExpressionInput), plus an output VarPicker per `out`/`inOut`. Text: `param in n = 1` / `call Pick(n=$count), out found=$ok`. |
+| **Routine parameters** (RAPID `PROC (num a, INOUT num b)`, SPEL `ByRef`) | — | `ProgramVariable.paramMode?: "in" \| "out" \| "inOut"` (on a routine's variables); `CallRoutine.routineArgs?: {param: expr\|template}`; `CallRoutine.routineOutputs?: [{key: param, variableName}]` (the `PluginOutputMapping` shape) | `CallRoutine` pushes a new `Routine` frame (instead of `Plain`) that holds the outputs. After `Vars.Initialize(routine)`, each `in`/`inOut` param is set from its argument, evaluated in the *caller's* scope before the push. A template argument is for a string param. On Return, or when the frame is exhausted, each mapped `out`/`inOut` param is copied to the caller's variable. Params live in today's shared scope, so name them distinctly (true locals are P3). Validator: `unknownParam`, `paramMissing` (an `in` param with no arg and no default — a warning, because the declared value is used), `paramOutputType`. | VariableEditModal: a "Routine parameter" segment (Not a param / In / Out / In-Out), shown only on routines. CallRoutine: an argument row per `in`/`inOut` param (an ExpressionInput), plus an output VarPicker per `out`/`inOut`. Text: `param in $n = 1` / `call Pick(n=$count), out found=$ok`. |
 | **SetOutput** toggle + expression value | I/O | `outputAction?: "set" \| "toggle"` (default set); the value may come from `expressions.outputValue` (non-zero = on) | Toggle reads the current output state from the same IO snapshot the expressions use. | A "Toggle" segment; the value can be an fx. Text: `SetOutput stb 2 toggle` / `SetOutput stb 2 ($n > 3)`. |
 | **Debugging** | — | `ExecuteBuiltProgram` gains `startAtStepId?`, `breakpoints?: string[]` and `stepMode?: bool`. New commands: `StepBuiltProgram {}` (run one step then pause) and `SetBreakpoints {stepIds}`. The status gets `pauseReason` and `pausedAtStepId` (package A adds these to the status model). | A **breakpoint** pauses *before* that step (`pauseReason: "breakpoint"`); Continue resumes. In **step mode** every step pauses before it runs. **Run from step** builds the frame stack down that step's path: enclosing loops start at the iteration where the step sits (count loop: iteration 0; forEach: index 0); an If / Switch / Try ancestor enters the branch that contains the step without evaluating it. Background programs ignore breakpoints. | The builder row context menu gets "Run from here" and "Toggle breakpoint" (a red dot in the rail). Monitor: Continue / Step / Stop buttons; the paused step is highlighted. |
 
@@ -428,7 +429,7 @@ Use the Try variables instead.
 | **Reach check** (SPEL `TargetOK`, RAPID ERR_ROBLIMIT / ERR_OUTSIDE_REACH) | — | — | Every move checks before dispatch with the real IK and the enforced joint windows: MoveL its end and its line (sampled every ~5 mm, unless the start is already out of range), MoveJ its end, a Jump its lift point, the point above the target and the target, a blended run every corner, MoveC every arc point, MoveJoints its joints. Unreachable → `Fail("outOfReach")` (catchable). A mid-move crossing stays the fatal `jointLimit` fault. | — |
 | **Conveyor tracking** | I/O & aux | see §4.3.1 | `ConveyorTrack`, `ConveyorEndTracking`, `ConveyorAddPart`, `ConveyorClearQueue`. | — |
 | **ListOp** | Variables & timing | `variableName` (list); `listAction: "append" \| "insert" \| "removeAt" \| "clear" \| "set" \| "setField" \| "sort" \| "reverse" \| "copyFrom"`; `listIndex?` (*expression*, key `listIndex`); `listValueExpr?` (expression, for a Number / Boolean element); `listFields?: {field: expr}` (Point / Record element, or the one field for `setField`); `listSourceVariable?` (copyFrom); `listSortField?`; `listSortDescending?: bool` | Mutates the list in the variable scope. An out-of-range index → `Fail("indexOutOfRange")`, catchable. `append` with no fields on a Point list appends the current TCP pose ("append Here"). Globals: the global list is updated. | A segment for the action, then fields shown with `showIf` (catalog-driven, no bespoke JSX). Text: method-call statements (§6.6). |
-| **Prompt** (RAPID `TPReadFK` / `UIMsgBox` / `TPReadNum`, SPEL `MsgBox` / `Input`) | Communication | `promptTitle?` (template); `promptMessage` (template, required); `promptButtons?: string[]` (1–4, default `["OK"]`); `promptInput?: "none" \| "number" \| "text"`; `promptDefault?` (expression or template); `promptMin?` / `promptMax?` (number); `promptResultVariableName?` (number = button index from 0, or a string variable = button label); `promptInputVariableName?`; `promptTimeoutMs?` (0 = wait forever); `promptTimeoutButton?` (index chosen on timeout; null → `Fail("promptTimeout")`) | The step publishes `prompt {id, stepId, programName, title, message, buttons, input, default, min, max, timeoutMs}` in the program status (package A adds the DTO) and yields. **`AnswerPrompt {promptId, button, value?}`** completes it; the first answer wins and later ones get `stalePrompt`. Stop cancels the prompt, and Continue re-shows it. Background programs can prompt too: prompts are queued per program. | `PromptDialog` mounted app-wide (package G). Text: `prompt "Load the tray", buttons=("Go", "Skip"), result=$choice`. |
+| **Prompt** (RAPID `TPReadFK` / `UIMsgBox` / `TPReadNum`, SPEL `MsgBox` / `Input`) | Communication | `promptTitle?` (template); `promptMessage` (template, required); `promptButtons?: string[]` (1–4, default `["OK"]`); `promptInput?: "none" \| "number" \| "text"`; `promptDefault?` (expression or template); `promptMin?` / `promptMax?` (number); `promptResultVariableName?` (number = button index from 0, or a string variable = button label); `promptInputVariableName?`; `promptTimeoutMs?` (0 = wait forever); `promptTimeoutButton?` (index chosen on timeout; null → `Fail("promptTimeout")`) | The step publishes `prompt {id, stepId, programName, title, message, buttons, input, default, min, max, timeoutMs}` in the program status (package A adds the DTO) and yields. **`AnswerPrompt {promptId, button, value?}`** completes it; the first answer wins and later ones get `stalePrompt`. Stop cancels the prompt, and Continue re-shows it. Background programs can prompt too: prompts are queued per program. | `PromptDialog` mounted app-wide (package G). Text: `prompt "Load the tray", buttons=["Go", "Skip"], result=$choice`. |
 | **Expression functions** | — | `inBox(x, y, z, x1, y1, z1, x2, y2, z2)` → 1/0; `inCircle(x, y, cx, cy, r)` → 1/0. String helpers that return **numbers**: `$s.length`, `$s.indexOf("x")` (−1 if absent), `$s.toNumber()` (NaN → evaluates to 0 and sets nothing; see open question 6). | Added to `ExpressionEvaluator.Functions` / `StringMethodNode`; `GetExpressionSymbols` lists them. | appear in the helper panel automatically |
 | **Reach functions** (SPEL `TargetOK`, RAPID `CalcJointT` / `CalcRobT`) | — | `reachable(point[, tool][, local])` → 1/0; `jointsOf(point[, tool][, local])` → a joints value, read as `.j1…j4`; `poseOf(joints[, tool][, local])` → a pose, read as `.x…rz` | The controller's real IK, FK and enforced joint windows (`ExpressionEvaluator.Reach.cs`, `Reachability`). `jointsOf` of an unreachable point → `outOfReach` (catchable). Details: [expressions-and-variables.md](expressions-and-variables.md) §2. | appear in the helper panel automatically |
 
@@ -675,20 +676,21 @@ Alternatives are listed in §9.
 @program {"name": "Pick and place", "isRoutine": false, "isBackground": false}   # only in exported files
 
 # ── declarations (any order, before or between statements; formatter puts them first) ──
-var count = 0                 # Parts placed          ← a trailing comment becomes the description
-var ok: bool = off
-var label: string = "Bin {$i}"
-var pts: list point
-var vals: list number = (1, 2.5, 3)
-var cells: list record
-var photo: image
-var lap: stopwatch
-var startZ = $robot.z         # non-literal → valueExpression
-computed area = $w * $h
-computed ready: bool = $area > 100 and $stb.in1
-global persistent monitor var runs = 0       # modifiers in canonical order: global persistent input monitor
-param in height = 20          # routine parameter (paramMode in | out | inout)
-param out found: bool = off
+var $count = 0                 # Parts placed          ← a trailing comment becomes the description
+var $ok: bool = off
+var $label: string = "Bin {$i}"
+var $pick: point = (x=250, z=120)
+var $pts: list[point]
+var $vals: list[number] = [1, 2.5, 3]
+var $cells: list[record]
+var $photo: image
+var $lap: stopwatch
+var $startZ = $robot.z         # non-literal → valueExpression
+computed $area = $w * $h
+computed $ready: bool = $area > 100 and $stb.in1
+global persistent monitor var $runs = 0       # modifiers in canonical order: global persistent input monitor
+param in $height = 20          # routine parameter (paramMode in | out | inout)
+param out $found: bool = off
 
 # ── statements ──
 ## Pick                       ← "##" line = Note(section)
@@ -838,7 +840,7 @@ end
 
 try retry=2, delay=500ms
   …
-catch $msg, code=$code, only=(waitTimeout, httpFailed)
+catch $msg, code=$code, only=[waitTimeout, httpFailed]
   …
 end
 
@@ -896,7 +898,7 @@ end
 HttpReceive "checkers", timeout=60s
   receive "x" -> $x
 end
-prompt "Load the tray, then continue", title="Setup", buttons=("Continue", "Skip"), result=$choice
+prompt "Load the tray, then continue", title="Setup", buttons=["Continue", "Skip"], result=$choice
 prompt "How many parts?", input=number, default=10, min=1, max=50, value=$qty, timeout=60s, onTimeout=0
 plugin scale.weigh, timeout=5s
   samples = $n * 2                        # param text, unquoted (number/boolean params)
@@ -920,7 +922,7 @@ decl        = { modifier ws } ( "var" | "computed" | "param" ws pmode ) ws ident
 modifier    = "global" | "persistent" | "input" | "monitor" ;
 pmode       = "in" | "out" | "inout" ;
 ident-decl  = IDENT ;                                   (* declared without $ *)
-type        = "number" | "bool" | "string" | "image" | "stopwatch" | "list" ws elem ;
+type        = "number" | "bool" | "string" | "point" | "image" | "stopwatch" | "list" ws elem ;
 elem        = "number" | "bool" | "point" | "record" ;
 init        = EXPR | STRING | tuple | list ;
 
@@ -973,16 +975,16 @@ EXPR        = (* the existing expression language; the text parser scans to the 
 
 ```srs
 #!srs 1
-var count = 0              # Parts placed this run
-var ok: bool = off
-var grams = 0
-var target = 25            # Fill weight (g)
-var parts: list point
+var $count = 0              # Parts placed this run
+var $ok: bool = off
+var $grams = 0
+var $target = 25            # Fill weight (g)
+var $parts: list[point]
 
 ## Setup
 SetTool Gripper
 SetSpeedL 200, accel=800, decel=800
-prompt "Load the tray and press Start", buttons=("Start", "Cancel"), result=$ok
+prompt "Load the tray and press Start", buttons=["Start", "Cancel"], result=$ok
 if $ok == 1
   exit "Cancelled by operator"
 end

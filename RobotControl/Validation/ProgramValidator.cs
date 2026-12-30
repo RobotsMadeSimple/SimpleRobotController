@@ -17,7 +17,7 @@ namespace Controller.RobotControl.Validation
         /// <summary>"error" or "warning".</summary>
         [JsonPropertyName("severity")] public string  Severity { get; init; } = ValidationSeverity.Error;
         [JsonPropertyName("code")]     public string  Code     { get; init; } = "";
-        [JsonPropertyName("message")]  public string  Message  { get; init; } = "";
+        [JsonPropertyName("message")]  public string  Message  { get; set; } = "";
 
         public override string ToString() => $"{Severity} {Code} @ {StepPath}{(Field != null ? "." + Field : "")}: {Message}";
     }
@@ -185,6 +185,9 @@ namespace Controller.RobotControl.Validation
 
         /// <summary>No repositories: names of points/tools/… are not checked.</summary>
         public static ValidationContext Offline() => new();
+
+        /// <summary>The robot's items by id, so a message can say their names.</summary>
+        public Language.ISrsNames? Names { get; init; }
     }
 
     /// <summary>
@@ -206,7 +209,7 @@ namespace Controller.RobotControl.Validation
 
         private enum SymKind { Number, Boolean, Stopwatch, String, Image, List, Computed }
 
-        private sealed record Sym(SymKind Kind, ListElementType ElementType = ListElementType.Record);
+        private sealed record Sym(SymKind Kind, ListElementType ElementType = ListElementType.Record, bool Single = false);
 
         private sealed partial class Walker
         {
@@ -279,6 +282,7 @@ namespace Controller.RobotControl.Validation
                 _callStack.RemoveAt(_callStack.Count - 1);
 
                 ReportUnusedVariables();
+                foreach (var p in _problems) p.Message = Language.IdText.Readable(p.Message, _ctx.Names);
                 return _problems;
             }
 
@@ -324,7 +328,7 @@ namespace Controller.RobotControl.Validation
                 if (string.IsNullOrWhiteSpace(v.Name)) return null;
                 // First, as at run time: a computed variable never gets storage of another kind.
                 if (v.IsComputed == true) return new Sym(SymKind.Computed);
-                if (v.ToListVar() is { } lv) return new Sym(SymKind.List, lv.ElementType);
+                if (v.ToListVar() is { } lv) return new Sym(SymKind.List, lv.ElementType, lv.Single);
                 if (v.IsStopwatch == true) return new Sym(SymKind.Stopwatch);
                 if (v.IsString == true)    return new Sym(SymKind.String);
                 if (v.IsImage == true)     return new Sym(SymKind.Image);
@@ -377,6 +381,7 @@ namespace Controller.RobotControl.Validation
             {
                 if (string.IsNullOrWhiteSpace(name)) return;
                 name = name.Trim().TrimStart('$');
+                if (name.Contains('.')) return; // an axis of a point ($p.z), not a new variable
                 _implicit.TryAdd(name, new Sym(kind, et));
             }
 
@@ -437,6 +442,23 @@ namespace Controller.RobotControl.Validation
                 Lookup(name) is { Kind: SymKind.Number or SymKind.Boolean or SymKind.Stopwatch or SymKind.Computed };
 
             private bool IsList(string name) => Lookup(name) is { Kind: SymKind.List };
+            private bool IsPoint(string name) => Lookup(name) is { Kind: SymKind.List, Single: true };
+
+            /// <summary>What a Point variable can be assigned (see MotionExtSteps.TryPointValue).</summary>
+            private void CheckPointValue(string text, At at, string field)
+            {
+                var t = text.Trim();
+                if (HereWord.TryParse(t, out var source))
+                {
+                    if (source == SavePositionStep.JointsSource)
+                        Add(at, ValidationCodes.UnsupportedOnStep, "Joint values are not a position — a point takes here or lastTarget", field);
+                    return;
+                }
+                if (!MoveTargetResolver.TryParsePointsRef(t, IsPoint, out _, out _) && ExpressionEvaluator.IsValueExpression(t))
+                    CheckExpr(t, at, field); // poseOf(…)
+                else
+                    CheckPluginPoint(t, at, field);
+            }
 
             private bool IsIo(string name) => _ctx.IoNames.Contains(name) || IoPattern.IsMatch(name);
 
@@ -548,7 +570,7 @@ namespace Controller.RobotControl.Validation
                 var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var r in refs)
                 {
-                    if (r.Kind is not (ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument)) continue;
+                    if (r.Kind is not (ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument or ExprRefKind.PointArgument)) continue;
                     string refName = r.Name;
                     if (r.Kind == ExprRefKind.Plain && IsList(r.Parts[0])) refName = r.Parts[0];
                     else if (r.Kind == ExprRefKind.Plain &&
@@ -599,7 +621,7 @@ namespace Controller.RobotControl.Validation
                 try
                 {
                     return ExpressionEvaluator.References(c.Formula)
-                        .Where(r => r.Kind is ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument)
+                        .Where(r => r.Kind is ExprRefKind.Plain or ExprRefKind.Indexed or ExprRefKind.ListArgument or ExprRefKind.PointArgument)
                         .Select(r => r.Name)
                         .Where(_computedFormulas.ContainsKey)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -891,8 +913,13 @@ namespace Controller.RobotControl.Validation
                         break;
 
                     case StepType.StartRecording:
-                        // The list the samples land in on StopRecording counts as a use.
+                        // The list the samples land in counts as a use.
                         if (!string.IsNullOrWhiteSpace(s.RecordVariableName)) Use(s.RecordVariableName);
+                        ValidateStartRecording(s, at);
+                        break;
+
+                    case StepType.StopRecording:
+                        if (!string.IsNullOrWhiteSpace(s.RecordVariableName)) CheckRecordingList(s, at);
                         break;
 
                     case StepType.ExportData:
@@ -916,6 +943,18 @@ namespace Controller.RobotControl.Validation
                             foreach (var (key, expr) in s.CncSpec.Expressions)
                                 if (!string.IsNullOrWhiteSpace(expr))
                                     CheckExpr(expr, at, $"cncSpec.expressions.{key}");
+                        break;
+
+                    case StepType.GcodeProgram:
+                        if (string.IsNullOrWhiteSpace(s.GcodeFile) && string.IsNullOrWhiteSpace(s.GcodeText))
+                            Add(at, ValidationCodes.MissingField, "No G-code file or text is set", "gcodeFile");
+                        if (s.GcodeZero == "local" && string.IsNullOrEmpty(s.LocalId) && string.IsNullOrEmpty(s.LocalName))
+                            Add(at, ValidationCodes.MissingField, "No local frame is chosen for the G-code's zero", "localId");
+                        if ((!string.IsNullOrEmpty(s.LocalId) || !string.IsNullOrEmpty(s.LocalName)) &&
+                            _ctx.LocalExists != null && !_ctx.LocalExists(s.LocalId, s.LocalName))
+                            Add(at, ValidationCodes.UnknownLocal, $"Local '{s.LocalName ?? s.LocalId}' does not exist", "localId");
+                        if (s.GcodeAxis == "aux" && string.IsNullOrEmpty(s.AuxDeviceId))
+                            Add(at, ValidationCodes.MissingField, "No auxiliary axis is chosen for A", "auxDeviceId");
                         break;
 
                     case StepType.Plugin:
@@ -1053,6 +1092,13 @@ namespace Controller.RobotControl.Validation
                 if (!CheckTarget(name, at, "variableName", requireDeclared: true)) return;
 
                 var sym = Lookup(name);
+                if (sym is { Single: true })
+                {
+                    if (string.IsNullOrWhiteSpace(s.VariableExpr))
+                        Add(at, ValidationCodes.MissingField, "No point is set", "variableExpr");
+                    else if (string.IsNullOrEmpty(s.PointId) || !PointKnown(s.PointId, null)) CheckPointValue(s.VariableExpr, at, "variableExpr");
+                    return;
+                }
                 if (sym is { Kind: SymKind.List or SymKind.Image })
                     Add(at, ValidationCodes.UnknownVariable,
                         $"'${name}' is {(sym.Kind == SymKind.List ? "a list" : "an image")} — Set Variable assigns numbers and text only",
@@ -1202,7 +1248,7 @@ namespace Controller.RobotControl.Validation
                 else if (!string.IsNullOrEmpty(s.PointNameExpr))
                 {
                     var expr = s.PointNameExpr;
-                    if (MoveTargetResolver.TryParsePointsRef(expr, out var refName, out var idxExpr) && IsList(refName))
+                    if (MoveTargetResolver.TryParsePointsRef(expr, IsPoint, out var refName, out var idxExpr) && IsList(refName))
                     {
                         CheckPointList(refName, at, "pointNameExpr");
                         if (!string.IsNullOrWhiteSpace(idxExpr)) CheckExpr(idxExpr, at, "pointNameExpr");
@@ -1385,7 +1431,7 @@ namespace Controller.RobotControl.Validation
                         foreach (var e in idx) CheckExpr(e, at, field);
                     return;
                 }
-                if (MoveTargetResolver.TryParsePointsRef(t, out var refName, out var idxExpr) && IsList(refName))
+                if (MoveTargetResolver.TryParsePointsRef(t, IsPoint, out var refName, out var idxExpr) && IsList(refName))
                 {
                     CheckPointList(refName, at, field);
                     if (!string.IsNullOrWhiteSpace(idxExpr)) CheckExpr(idxExpr, at, field);
@@ -1441,6 +1487,12 @@ namespace Controller.RobotControl.Validation
                 if (string.IsNullOrWhiteSpace(name)) return true;
                 name = name.Trim().TrimStart('$');
                 Use(name);
+                if (name.Split('.') is [var point, var axis] && IsPoint(point)) // $p.z — one axis of a point
+                {
+                    if (ListVar.IsAxis(axis)) return true;
+                    Add(at, ValidationCodes.UnknownVariable, $"'${name}' — a point has x, y, z, rx, ry and rz", field);
+                    return false;
+                }
                 if (IsProperty(name) || LooksLikeProperty(name))
                 {
                     Add(at, ValidationCodes.ReadOnlyProperty, $"'${name}' is a read-only property and cannot be assigned", field);
@@ -1523,6 +1575,15 @@ namespace Controller.RobotControl.Validation
                         return;
                     }
 
+                    case ExprRefKind.PointArgument:
+                        Use(r.Name);
+                        if (Lookup(r.Name) is not { } arg)
+                            Add(at, ValidationCodes.UnknownVariable, $"Unknown variable '${r.Name}'", field, severity);
+                        else if (arg is not ({ Kind: SymKind.String } or { Single: true }))
+                            Add(at, ValidationCodes.UnknownVariable,
+                                $"'${r.Name}' is {Describe(arg)} — this takes a point variable, or a text variable with a saved point's name", field, severity);
+                        return;
+
                     case ExprRefKind.Plain:
                     {
                         var name  = r.Name;
@@ -1530,6 +1591,15 @@ namespace Controller.RobotControl.Validation
                         Use(name);
 
                         if (IsScalar(name) || IsIo(name) || IsProperty(name)) return;
+
+                        if (IsPoint(parts[0]))
+                        {
+                            if (parts.Length == 2 && ListVar.IsAxis(parts[1])) return;
+                            Add(at, ValidationCodes.UnknownVariable,
+                                parts.Length == 1 ? $"'${name}' is a point — read one axis, like ${name}.x"
+                                                  : $"'${name}' — a point has x, y, z, rx, ry and rz", field, severity);
+                            return;
+                        }
 
                         if (IsList(parts[0]))
                         {

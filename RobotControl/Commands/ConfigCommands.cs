@@ -56,6 +56,7 @@ internal sealed class ConfigCommands
             astroGearRatioM3          = c.AstroGearRatioM3,
             astroGearRatioM4          = c.AstroGearRatioM4,
             astroJoint1GearRatio      = c.AstroJoint1GearRatio,
+            joint4Separate           = c.Joint4Separate,
             astroJoint4GearRatio      = c.AstroJoint4GearRatio,
             astroCoreXyPulleyPcdMm    = c.AstroCoreXyPulleyPcdMm,
             astroVerticalTravelMm     = c.AstroVerticalTravelMm,
@@ -76,6 +77,19 @@ internal sealed class ConfigCommands
             cncXHomingDirection       = c.CncXHomingDirection,
             cncYHomingDirection       = c.CncYHomingDirection,
             cncZHomingDirection       = c.CncZHomingDirection,
+            gcodeSpindleOutputType    = c.GcodeSpindleOutputType,
+            gcodeSpindleOutputPin     = c.GcodeSpindleOutputPin,
+            gcodeCoolantOutputType    = c.GcodeCoolantOutputType,
+            gcodeCoolantOutputPin     = c.GcodeCoolantOutputPin,
+            gcodeAxisDeviceId         = c.GcodeAxisDeviceId,
+            gcodeAxisIndex            = c.GcodeAxisIndex,
+            gcodeAxisMaxSpeed         = c.GcodeAxisMaxSpeed,
+            gcodeAxisAccel            = c.GcodeAxisAccel,
+            gcodeRapidSpeed           = c.GcodeRapidSpeed,
+            gcodeDefaultFeed          = c.GcodeDefaultFeed,
+            gcodeArcToleranceMm       = c.GcodeArcToleranceMm,
+            gcodeStreamTcpPort        = c.GcodeStreamTcpPort,
+            gcodeStreamTcpEnabled     = c.GcodeStreamTcpEnabled,
             jointLimitsEnabled        = c.JointLimitsEnabled,
             joint1Min                 = c.Joint1Min,
             joint1Max                 = c.Joint1Max,
@@ -103,6 +117,12 @@ internal sealed class ConfigCommands
         {
             return new { ok = false, error = "Cannot change robot type while the robot is moving or homing." };
         }
+
+        if (p.Joint4Separate is { } separate && separate != c.Joint4Separate
+            && (_robot.IsMoving || _robot.MotionBusy || _robot.HomingRequestedOrActive || _robot.ProgramRunning || _robot.GcodeStreamActive))
+            return new { ok = false, error = "Stop the robot before changing what joint 4 drives." };
+        if (p.GcodeAxisMaxSpeed is <= 0 || p.GcodeAxisAccel is <= 0)
+            return new { ok = false, error = "The A axis needs a speed and an acceleration above 0." };
 
         // activeCellId: present = authoritative (null/"" clears); it must name a stored package.
         // Checked before anything is applied so a bad id rejects the whole patch.
@@ -192,6 +212,19 @@ internal sealed class ConfigCommands
         if (p.CncXHomingDirection.HasValue)       c.CncXHomingDirection       = p.CncXHomingDirection.Value;
         if (p.CncYHomingDirection.HasValue)       c.CncYHomingDirection       = p.CncYHomingDirection.Value;
         if (p.CncZHomingDirection.HasValue)       c.CncZHomingDirection       = p.CncZHomingDirection.Value;
+        if (p.GcodeSpindleOutputType != null)     c.GcodeSpindleOutputType    = p.GcodeSpindleOutputType;
+        if (p.GcodeSpindleOutputPin.HasValue)     c.GcodeSpindleOutputPin     = p.GcodeSpindleOutputPin.Value;
+        if (p.GcodeCoolantOutputType != null)     c.GcodeCoolantOutputType    = p.GcodeCoolantOutputType;
+        if (p.GcodeCoolantOutputPin.HasValue)     c.GcodeCoolantOutputPin     = p.GcodeCoolantOutputPin.Value;
+        if (p.GcodeAxisDeviceId != null)          c.GcodeAxisDeviceId         = p.GcodeAxisDeviceId;
+        if (p.GcodeAxisIndex.HasValue)            c.GcodeAxisIndex            = p.GcodeAxisIndex.Value;
+        if (p.GcodeAxisMaxSpeed.HasValue)         c.GcodeAxisMaxSpeed         = p.GcodeAxisMaxSpeed.Value;
+        if (p.GcodeAxisAccel.HasValue)            c.GcodeAxisAccel            = p.GcodeAxisAccel.Value;
+        if (p.GcodeRapidSpeed.HasValue)           c.GcodeRapidSpeed           = p.GcodeRapidSpeed.Value;
+        if (p.GcodeDefaultFeed.HasValue)          c.GcodeDefaultFeed          = p.GcodeDefaultFeed.Value;
+        if (p.GcodeArcToleranceMm.HasValue)       c.GcodeArcToleranceMm       = p.GcodeArcToleranceMm.Value;
+        if (p.GcodeStreamTcpPort.HasValue)        c.GcodeStreamTcpPort        = p.GcodeStreamTcpPort.Value;
+        if (p.GcodeStreamTcpEnabled.HasValue)     c.GcodeStreamTcpEnabled     = p.GcodeStreamTcpEnabled.Value;
         if (p.JointLimitsEnabled.HasValue)        c.JointLimitsEnabled        = p.JointLimitsEnabled.Value;
         // Joint-limit bounds: a property present in the patch is
         // authoritative, INCLUDING an explicit null which clears the
@@ -231,6 +264,7 @@ internal sealed class ConfigCommands
             c.ActiveCellId = activeCellId;
             cellChanged = true;
         }
+        if (p.Joint4Separate is { } own) c.Joint4Separate = own; // the motion thread picks it up
         if (motorDirectionsChanged || kinematicsChanged)
             _robot.ReapplyConfigOnMotionThread(motorDirectionsChanged, kinematicsChanged);
         RobotConfigService.Save(c);
@@ -287,6 +321,9 @@ internal sealed class ConfigCommands
         // Preserve robot type + device/topology toggles; reset everything else to defaults.
         d.RobotType       = c.RobotType;
         d.MotionDriver    = c.MotionDriver;   // hardware wiring, not tuning
+        d.Joint4Separate   = c.Joint4Separate;   // what the motors are bolted to, not tuning
+        d.GcodeAxisDeviceId = c.GcodeAxisDeviceId;
+        d.GcodeAxisIndex    = c.GcodeAxisIndex;
         d.EnableMdns     = c.EnableMdns;
         d.Port            = c.Port;           // network setup, not tuning
         d.EnableIoDevices = c.EnableIoDevices;

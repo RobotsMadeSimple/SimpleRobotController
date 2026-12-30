@@ -31,7 +31,7 @@ public class UnderscoreNameTests
 
     private const string AllKindsUnderscore = """
 #!srs 1
-var a = 0
+var $a = 0
 label "Try again"
 SetTool Vacuum_Cup
 SetLocal Fixture_2
@@ -157,7 +157,7 @@ goto Try_again
     public void AmbiguityIsReportedForEveryKind(string stmt, SrsRefKind kind)
     {
         var names = new SrsNameTable().Add(kind, "x1", "Cup A").Add(kind, "x2", "Cup/A");
-        var r = Parse("#!srs 1\nvar x: image\n" + stmt, names);
+        var r = Parse("#!srs 1\nvar $x: image\n" + stmt, names);
         var p = Assert.Single(r.Problems, x => x.Code == TextProblemCodes.AmbiguousName);
         Assert.Equal(3, p.Line);
         Assert.Equal(stmt.IndexOf("Cup_A", StringComparison.Ordinal) + 1, p.Col);
@@ -168,7 +168,7 @@ goto Try_again
     {
         var names = new SrsNameTable().Add(SrsRefKind.Vision, "vp", "V");
         names.AddTool("vp", "t1", "Top edge").AddTool("vp", "t2", "Top-edge");
-        var r = Parse("#!srs 1\nvar a = 0\nlabel \"go on\"\nlabel \"go-on\"\ngoto go_on\nRunVision V\n  Top_edge.angle -> $a\nend", names);
+        var r = Parse("#!srs 1\nvar $a = 0\nlabel \"go on\"\nlabel \"go-on\"\ngoto go_on\nRunVision V\n  Top_edge.angle -> $a\nend", names);
         var codes = r.Problems.Where(p => p.Code == TextProblemCodes.AmbiguousName).Select(p => p.Line).OrderBy(x => x).ToList();
         Assert.Equal([5, 7], codes);
     }
@@ -181,7 +181,7 @@ goto Try_again
         // Parse the quoted spelling, print: every reference comes out in its underscore form.
         var quoted = """
 #!srs 1
-var a = 0
+var $a = 0
 label "Try again"
 SetTool "Vacuum Cup"
 SetLocal "Fixture 2"

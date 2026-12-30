@@ -143,7 +143,7 @@ namespace Controller.RobotControl.Execution
                 // used directly; anything else is text naming a saved point. Both are
                 // resolved fresh on every execution, so assigning the variables they
                 // reference retargets the move.
-                if (TryParsePointsRef(step.PointNameExpr, out var refName, out var idxExpr) &&
+                if (TryParsePointsRef(step.PointNameExpr, vars.IsPoint, out var refName, out var idxExpr) &&
                     vars.TryGetPointList(refName, out var ptList))
                 {
                     if (ptList.Count == 0)
@@ -414,6 +414,20 @@ namespace Controller.RobotControl.Execution
             name      = m.Success ? m.Groups["name"].Value        : "";
             indexExpr = m.Success ? m.Groups["idx"].Value.Trim()  : "";
             return m.Success;
+        }
+
+        private static readonly Regex PointVarRef = new(@"^\{?\s*\$(?<name>\w+)\s*\}?$");
+
+        /// <summary><see cref="TryParsePointsRef(string, out string, out string)"/>, also taking a Point
+        /// variable on its own (<c>$p</c>) as its one element.</summary>
+        public static bool TryParsePointsRef(string expr, Func<string, bool> isPoint, out string name, out string indexExpr)
+        {
+            if (TryParsePointsRef(expr, out name, out indexExpr)) return true;
+            var m = PointVarRef.Match(expr?.Trim() ?? "");
+            if (!m.Success || !isPoint(m.Groups["name"].Value)) return false;
+            name = m.Groups["name"].Value;
+            indexExpr = "0";
+            return true;
         }
 
         // ── Resume point ──────────────────────────────────────────────────────

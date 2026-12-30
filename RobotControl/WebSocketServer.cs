@@ -153,7 +153,7 @@ public class RobotWebSocketServer
                             ["command"] = null,
                             ["id"]      = null,
                             ["ok"]      = false,
-                            ["error"]   = ex.Message
+                            ["error"]   = Controller.RobotControl.Language.IdText.Readable(ex.Message, null)
                         });
                         return;
                     }
@@ -174,7 +174,7 @@ public class RobotWebSocketServer
                             ["command"] = cmd.Command,
                             ["id"]      = cmd.Id,
                             ["ok"]      = false,
-                            ["error"]   = ex.Message
+                            ["error"]   = Controller.RobotControl.Language.IdText.Readable(ex.Message, null)
                         });
                         return;
                     }

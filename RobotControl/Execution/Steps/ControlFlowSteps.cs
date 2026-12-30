@@ -160,6 +160,13 @@ namespace Controller.RobotControl.Execution
                         if (param?.ParamMode is not (ParamModes.In or ParamModes.InOut)) continue;
                         var arg = given.FirstOrDefault(kv => string.Equals(kv.Key?.Trim(), param.Name, StringComparison.OrdinalIgnoreCase)).Value;
                         if (string.IsNullOrWhiteSpace(arg)) continue; // no argument: the declared value
+                        if (param.IsPoint == true)
+                        {
+                            if (!MotionExtSteps.TryPointValue(arg, ctx, out var pose, out var why))
+                                return ctx.Fail(Programs.ErrorCodes.PointNotFound, $"{routine.Name}: '{param.Name}' needs a point — {why}");
+                            args.Add((param, ListVar.OfPoints([MotionExtSteps.ToVal(pose)])));
+                            continue;
+                        }
                         args.Add((param, ctx.Vars.EvaluateParamArg(param, arg)));
                     }
                 }

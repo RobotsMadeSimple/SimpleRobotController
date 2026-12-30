@@ -1,6 +1,6 @@
 #!srs 1
 @program {"name": "Motion Demo", "description": "Linear, joint, arc and blended moves"}
-var r = 5
+var $r = 5
 
 SetTool Gripper
 SetBlendRadius 5

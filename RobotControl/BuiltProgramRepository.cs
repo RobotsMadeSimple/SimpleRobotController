@@ -76,9 +76,32 @@ public class BuiltProgramRepository
         foreach (var file in Directory.GetFiles(_dir, "*.json"))
         {
             var p = LoadFile(file);
-            if (p != null && !string.IsNullOrWhiteSpace(p.Name))
-                _programs[p.Name] = p;
+            if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
+            UpgradeFile(file, p);
+            _programs[p.Name] = p;
         }
+    }
+
+    /// <summary>
+    /// Converts a program saved by an older controller and writes it back. The file as it was is kept in
+    /// the program's history first; when that or the write fails the file is left alone (the program is
+    /// still converted in memory, and the next start tries again).
+    /// </summary>
+    private void UpgradeFile(string file, BuiltProgram p)
+    {
+        if (p.FormatVersion > Programs.ProgramUpgrader.CurrentFormat)
+        {
+            Console.WriteLine($"[Programs] '{p.Name}' was saved by a newer controller ({p.ControllerVersion}): some steps may not work here");
+            return;
+        }
+        try
+        {
+            int from = p.FormatVersion;
+            if (!Programs.ProgramUpgrader.Upgrade(p)) return;
+            if (ArchiveRevisionIfChanged(p)) Console.WriteLine($"[Programs] '{p.Name}' converted from format {from} to {p.FormatVersion}");
+            AtomicFile.WriteAllText(file, JsonSerializer.Serialize(p, _opts));
+        }
+        catch (Exception ex) { Console.WriteLine($"[Programs] '{p.Name}' not converted on disk: {ex.Message}"); }
     }
 
     private BuiltProgram? LoadFile(string file)
@@ -186,16 +209,16 @@ public class BuiltProgramRepository
     /// JSON differs from what would be written now, archives the CURRENT (pre-overwrite)
     /// content as a new revision, then trims the folder down to the newest 30.
     /// </summary>
-    private void ArchiveRevisionIfChanged(BuiltProgram program)
+    private bool ArchiveRevisionIfChanged(BuiltProgram program)
     {
         var path = ProgramPath(program.Name);
-        if (!File.Exists(path)) return;
+        if (!File.Exists(path)) return false;
 
         string oldJson;
         try { oldJson = File.ReadAllText(path); }
-        catch { return; }
+        catch { return false; }
 
-        if (!ContentDiffers(oldJson, program)) return;
+        if (!ContentDiffers(oldJson, program)) return false;
 
         var revDir = RevisionDir(program.Name);
         Directory.CreateDirectory(revDir);
@@ -210,12 +233,13 @@ public class BuiltProgramRepository
         AtomicFile.WriteAllText(dest, oldJson);
 
         TrimRevisions(revDir);
+        return true;
     }
 
     /// <summary>
     /// True unless the on-disk content and <paramref name="newProgram"/> are equal in every
-    /// field but <see cref="BuiltProgram.LastUpdatedUnixMs"/> — <see cref="Save"/> always
-    /// bumps that stamp, so comparing it too would archive a revision on every re-save even
+    /// field but <see cref="BuiltProgram.LastUpdatedUnixMs"/> and the version stamps — <see cref="Save"/>
+    /// always sets those, so comparing it too would archive a revision on every re-save even
     /// when nothing the user edited actually changed.
     /// </summary>
     private bool ContentDiffers(string oldJson, BuiltProgram newProgram)
@@ -228,6 +252,8 @@ public class BuiltProgramRepository
 
         var actualStamp = newProgram.LastUpdatedUnixMs;
         newProgram.LastUpdatedUnixMs = oldProgram.LastUpdatedUnixMs;
+        oldProgram.ControllerVersion = newProgram.ControllerVersion;
+        oldProgram.FormatVersion     = newProgram.FormatVersion;
         try
         {
             var oldCanonical = JsonSerializer.Serialize(oldProgram, _opts);
@@ -308,6 +334,10 @@ public class BuiltProgramRepository
             if (string.IsNullOrEmpty(program.Id))
                 program.Id = Guid.NewGuid().ToString();
             program.LastUpdatedUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // An older client, an imported file or a restored revision may still hold the old format.
+            Programs.ProgramUpgrader.Upgrade(program);
+            program.FormatVersion     = Programs.ProgramUpgrader.CurrentFormat;
+            program.ControllerVersion = RobotController.Version;
 
             // If a program with the same ID already exists under a different name, remove the old file
             var previous = _programs.Values.FirstOrDefault(p =>
@@ -368,6 +398,7 @@ public class BuiltProgramRepository
                     SavedUnixMs   = savedUnixMs,
                     StepCount     = CountSteps(p?.Steps),
                     VariableCount = p?.Variables?.Count ?? 0,
+                    ControllerVersion = p?.ControllerVersion,
                     Note          = null,
                 });
             }

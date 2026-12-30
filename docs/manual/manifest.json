@@ -42,6 +42,19 @@
         "keywords",
         "quick-reference"
       ]
+    },
+    {
+      "id": "part-gcode",
+      "title": "G-code",
+      "manual": "gcode",
+      "chapters": [
+        "gcode",
+        "gcode-zero",
+        "gcode-moves",
+        "gcode-axis",
+        "gcode-outputs",
+        "gcode-codes"
+      ]
     }
   ],
   "chapters": [
@@ -174,6 +187,42 @@
       "number": "C",
       "title": "Quick Reference Cards",
       "file": "chapters/C-quick-reference.md"
+    },
+    {
+      "id": "gcode",
+      "number": "G1",
+      "title": "G-code Programs",
+      "file": "chapters/G1-gcode-programs.md"
+    },
+    {
+      "id": "gcode-zero",
+      "number": "G2",
+      "title": "Positions and Zero",
+      "file": "chapters/G2-gcode-zero.md"
+    },
+    {
+      "id": "gcode-moves",
+      "number": "G3",
+      "title": "Moves and Speed",
+      "file": "chapters/G3-gcode-moves.md"
+    },
+    {
+      "id": "gcode-axis",
+      "number": "G4",
+      "title": "The A Axis",
+      "file": "chapters/G4-gcode-axis.md"
+    },
+    {
+      "id": "gcode-outputs",
+      "number": "G5",
+      "title": "Outputs, Tools and Pauses",
+      "file": "chapters/G5-gcode-outputs.md"
+    },
+    {
+      "id": "gcode-codes",
+      "number": "G6",
+      "title": "Code Reference",
+      "file": "chapters/G6-gcode-codes.md"
     }
   ],
   "figures": [
@@ -306,7 +355,7 @@
     {
       "id": "flow-try",
       "file": "figures/flow-try.svg",
-      "caption": "try retry=2: a catchable failure abandons the body and runs it again until the retries are used up; then the catch steps run with the message and code. Fatal errors and codes not in only=(…) go outward.",
+      "caption": "try retry=2: a catchable failure abandons the body and runs it again until the retries are used up; then the catch steps run with the message and code. Fatal errors and codes not in only=[…] go outward.",
       "width": 760,
       "height": 420
     },

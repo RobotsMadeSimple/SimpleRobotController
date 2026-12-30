@@ -28,6 +28,17 @@ namespace Controller.RobotControl.Robots.ASTRO
 
         public string RobotTypeName => "ASTRO";
 
+        /// <summary>Joint 4 drives something other than the tool: RZ is its own angle, and the tool is fixed to the arm.</summary>
+        public bool J4Separate { get; set; }
+
+        /// <summary>The same arm with joint 4 used the other way. It shares the joints, so only convert with it.</summary>
+        public ASTROKinematics With(bool j4Separate)
+        {
+            var other = (ASTROKinematics)MemberwiseClone();
+            other.J4Separate = j4Separate;
+            return other;
+        }
+
         /// <summary>Joint gearing is configurable; defaults are the ASTRO drivetrain values
         /// (J1 120t/30t, J4 10:1, CoreXY 30T pulley PCD). Non-positive values fall back to
         /// the default so the kinematics math stays finite.</summary>
@@ -89,8 +100,8 @@ namespace Controller.RobotControl.Robots.ASTRO
             Vector3 j4World = flange + j4OffsetWorld;
 
             // --- Tool world position ---
-            // Tool rotates by (J1 + J4)
-            Matrix4x4 Rtool = Matrix4x4.CreateRotationZ((float)(j1Rad + j4Rad));
+            // Tool rotates by (J1 + J4), or with the arm alone when J4 drives something else
+            Matrix4x4 Rtool = Matrix4x4.CreateRotationZ((float)(J4Separate ? j1Rad : j1Rad + j4Rad));
 
             Vector3 toolWorld = Vector3.Transform(
                 new Vector3((float)toolOffset.X,
@@ -109,7 +120,7 @@ namespace Controller.RobotControl.Robots.ASTRO
                 tcp.Z,
                 0,
                 0,
-                worldRzMath * -1
+                J4Separate ? j4Deg : worldRzMath * -1
             );
         }
 
@@ -124,6 +135,20 @@ namespace Controller.RobotControl.Robots.ASTRO
             double tcpX = tcp.X;
             double tcpY = -tcp.Y;
             double tcpZ = tcp.Z;
+
+            if (J4Separate)
+            {
+                // The J4 offset and the tool both turn with J1 only: tcp = R(J1)·(radial + ox, oy).
+                double ox = J4OffsetLocal.X + toolOffset.X, oy = J4OffsetLocal.Y + toolOffset.Y;
+                double along = Math.Sqrt(Math.Max(0, tcpX * tcpX + tcpY * tcpY - oy * oy));
+                return new Vector6
+                {
+                    X = (Math.Atan2(tcpY, tcpX) - Math.Atan2(oy, along)) * 180.0 / Math.PI,
+                    Y = Math.Max(0, along - ox), // closer in than the arm reaches: the reach check sees the miss
+                    Z = tcpZ - toolOffset.Z - J4OffsetLocal.Z,
+                    RZ = tcp.RZ,
+                };
+            }
 
             // Convert operator RZ -> math RZ
             double desiredWorldRzDeg = tcp.RZ * -1;
@@ -273,7 +298,7 @@ namespace Controller.RobotControl.Robots.ASTRO
             // ----- Build transforms -----
 
             // 1) Remove tool contribution
-            double toolWorldAngle = j1Rad + j4Rad;
+            double toolWorldAngle = J4Separate ? j1Rad : j1Rad + j4Rad;
 
             Vector3 toolWorld = new Vector3(
                 (float)(
@@ -319,7 +344,7 @@ namespace Controller.RobotControl.Robots.ASTRO
                 vertical,
                 0,
                 0,
-                -j4Deg
+                J4Separate ? 0 : -j4Deg
             );
         }
 

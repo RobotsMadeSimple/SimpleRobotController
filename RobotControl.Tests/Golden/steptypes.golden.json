@@ -9,5 +9,5 @@
   "Note", "LoopControl", "Return", "EndProgram", "RaiseError", "Switch", "Try", "SavePosition",
   "SetSpeedFactor", "ListOp", "Prompt", "MoveC", "MoveJoints",
   "ConveyorTrack", "ConveyorEndTracking", "ConveyorAddPart", "ConveyorClearQueue",
-  "SiloAction", "SerialCommand"
+  "SiloAction", "SerialCommand", "GcodeProgram"
 ]

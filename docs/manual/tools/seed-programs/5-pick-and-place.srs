@@ -1,18 +1,18 @@
 #!srs 1
 @program {"name": "Pick and Place", "description": "Pick parts and place them into a tray"}
-var count = 0              # Parts placed this run
-var ok: bool = off
-var choice = 0
-var msg: string
-monitor var cycleMs = 0
-var lap: stopwatch
-var parts: list point
+var $count = 0              # Parts placed this run
+var $ok: bool = off
+var $choice = 0
+var $msg: string
+monitor var $cycleMs = 0
+var $lap: stopwatch
+var $parts: list[point]
 
 ## Setup
 SetTool Gripper
 SetSpeedL 200, accel=800, decel=800
 SetSpeedJ 60
-prompt "Load the tray and press Start", title="Setup", buttons=("Start", "Cancel"), result=$choice
+prompt "Load the tray and press Start", title="Setup", buttons=["Start", "Cancel"], result=$choice
 if $choice == 1
   exit "Cancelled by operator"
 end

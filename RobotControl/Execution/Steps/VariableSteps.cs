@@ -21,6 +21,19 @@ namespace Controller.RobotControl.Execution
                         // String variable — treat expr as a template and interpolate $var tokens
                         vars.SetString(step.VariableName, vars.Interpolate(step.VariableExpr));
                     }
+                    else if (vars.IsPoint(step.VariableName))
+                    {
+                        // A saved point is linked by id, with its name as the fallback.
+                        if (ctx.TargetSources.PointReader.GetById(step.PointId) is { } saved)
+                        {
+                            vars.SetList(step.VariableName, ListVar.OfPoints(
+                                [new() { X = saved.X, Y = saved.Y, Z = saved.Z, RX = saved.RX, RY = saved.RY, RZ = saved.RZ }]));
+                            return StepOutcome.Advance;
+                        }
+                        if (!MotionExtSteps.TryPointValue(step.VariableExpr, ctx, out var pose, out var why))
+                            return ctx.Fail(Programs.ErrorCodes.PointNotFound, $"${step.VariableName} = {step.VariableExpr}: {why}");
+                        vars.SetList(step.VariableName, ListVar.OfPoints([MotionExtSteps.ToVal(pose)]));
+                    }
                     else
                     {
                         try

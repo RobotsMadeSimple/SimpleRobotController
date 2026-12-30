@@ -28,9 +28,9 @@ public class ScalarNumberDeclTests
 
         Assert.DoesNotContain("elementType", text);        // no @with {"elementType":"Number"}
         Assert.DoesNotContain("@with", text);
-        Assert.Contains("param in square = 0", text);
-        Assert.Contains("param in gripGap = 0", text);
-        Assert.Contains("param in siloPoint: string", text); // string still carries its inline type
+        Assert.Contains("param in $square = 0", text);
+        Assert.Contains("param in $gripGap = 0", text);
+        Assert.Contains("param in $siloPoint: string", text); // string still carries its inline type
         AssertRoundTrip(p);
     }
 
@@ -40,14 +40,14 @@ public class ScalarNumberDeclTests
         var p = WithVars(new ProgramVariable { Id = "v1", Name = "count", Value = 3, ElementType = ListElementType.Number });
         var text = SrsLanguage.Format(p, Names(), false).Text;
         Assert.DoesNotContain("@with", text);
-        Assert.Contains("var count = 3", text);
+        Assert.Contains("var $count = 3", text);
         AssertRoundTrip(p);
     }
 
     [Fact]
     public void NumberTypeAnnotationIsAcceptedOnInput()
     {
-        var doc = SrsLanguage.Parse("param in square: number = 0", null, Names());
+        var doc = SrsLanguage.Parse("param in $square: number = 0", null, Names());
         var errors = doc.Problems.Where(x => x.Severity == "error").ToList();
         Assert.True(doc.Ok, string.Join("\n", errors.Select(e => $"{e.Line}:{e.Col} {e.Message}")));
         var v = Assert.Single(doc.Program!.Variables!);

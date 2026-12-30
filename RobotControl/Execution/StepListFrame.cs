@@ -55,6 +55,10 @@ namespace Controller.RobotControl.Execution
         /// reply lines that arrive afterwards are collected.</summary>
         public long SerialMark { get; set; }
 
+        /// <summary>GcodeProgram: the file being run, while its moves go out in batches. The step stays
+        /// current until the last batch is done.</summary>
+        public object? Expansion { get; set; }
+
         // ── Loop state ────────────────────────────────────────────────────────
 
         /// <summary>CountLoop / ForEach: variable receiving the 0-based iteration ("" = none).</summary>
